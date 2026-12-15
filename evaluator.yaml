@@ -6,22 +6,16 @@ type: pipeline-cog
 exemptions:
   - rule: PIPE-005
     reason: >
-      Two flagged calls in src/music_history_cog/process_new_files.py, both
-      deleting sheets this cog derived, never an upstream input. The
-      second, in _roll_back_upload, deletes the Google Sheet the same run
-      uploaded from a CSV whose API ingest then failed; the CSV itself is
-      kept (renamed FAILED_) and the next run re-creates the sheet from
-      it. Without the rollback the retry would see the sheet, flag the CSV
-      possible_duplicate_ and never ingest the set. The first, inside
-      remove_summary_file_for_year, deletes a *derivative summary
-      sheet*, not an upstream input. The summary sheet is created by
-      this same cog in generate_summaries.py (via
-      g.drive.create_spreadsheet_in_folder) and is regenerated from
-      scratch on every generate-summaries run. The deletion runs
-      immediately before regeneration to prevent stale duplicates
-      from accumulating in the Summary folder. PIPE-005's intent is
-      to protect raw inputs (CSVs, transcripts) from accidental
-      deletion; that intent does not apply here. The deterministic
-      checker's pattern match on delete_file(...) is too broad to
-      distinguish derivative artifacts from upstream inputs.
-    paths: [src/music_history_cog/process_new_files.py]
+      Nothing in this cog trashes or deletes an upstream input. The
+      finding is the detector's trash-update heuristic matching
+      src/music_history_cog/process_new_files.py on co-occurring text:
+      `trashed=False` passed to g.drive.list_files (a listing filter
+      that excludes trashed files), a read-only files().get for a
+      file's parents, and the word "update" in a dict key. There is no
+      files().update(..., body={"trashed": True}) call. The cog's only
+      deletions, through g.drive.delete_file, remove Google Sheets it
+      created itself: the year summary sheet replaced before
+      regeneration, and the sheet rolled back when a set's API ingest
+      fails. Source CSVs are moved to Archive or renamed, never removed.
+      Whole-rule because PIPE-005 findings carry no file location, so
+      an exemption narrowed with `paths` cannot cover them.
