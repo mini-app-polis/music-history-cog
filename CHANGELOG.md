@@ -1,3 +1,10 @@
+## [1.0.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.0.0...v1.0.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* make PIPE-005 exemption whole-rule and describe the trash-update false positive ([4b62aa5](https://github.com/mini-app-polis/music-history-cog/commit/4b62aa5cc8ddc37614de91c4405d7f972e8bf564))
+
 # 1.0.0 (2026-12-15)
 
 
