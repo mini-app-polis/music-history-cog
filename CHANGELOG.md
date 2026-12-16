@@ -1,3 +1,10 @@
+# [1.5.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.4.0...v1.5.0) (2026-12-16)
+
+
+### Features
+
+* read SwingStation stats every six hours and store them in the API ([d439cfd](https://github.com/mini-app-polis/music-history-cog/commit/d439cfd44fee5038f8b7267454ca6d6817049c90))
+
 # [1.4.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.3.0...v1.4.0) (2026-12-16)
 
 
