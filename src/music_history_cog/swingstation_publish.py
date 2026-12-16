@@ -24,6 +24,10 @@ For each set:
 - **Publish.** A dry run first, then the upload; the playlist, start time and
   SwingStation set are recorded with the set in the API.
 
+The DJ's SwingStation stats are read and stored in the API every
+:data:`~music_history_cog.config.SWINGSTATION_STATS_EVERY_HOURS` hours, for
+reporting and the wcs site.
+
 Every set goes up as a social. Nothing is stored here: the API's SwingStation
 link on a set is what says it is done.
 """
@@ -37,7 +41,13 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from mini_app_polis import logger as logger_mod
-from mini_app_polis.api.contract import SetListItem, SetPublishing
+from mini_app_polis.api import KaianoApiError
+from mini_app_polis.api.contract import (
+    SetListItem,
+    SetPublishing,
+    SwingStationStatsIngest,
+    SwingStationTotals,
+)
 from mini_app_polis.google import GoogleAPI
 from mini_app_polis.music.catalog_key import build_ingest_tracks
 from mini_app_polis.swingstation import (
@@ -285,3 +295,66 @@ def publish_sets(
             log.error("swingstation: publishing %s failed: %s", sheet.name, exc)
             result.failed.append((sheet.name, f"{type(exc).__name__}: {exc}"))
     return result
+
+
+# ── Stats ─────────────────────────────────────────────────────────────────
+
+_TOTALS = (
+    "sets",
+    "views",
+    "plays",
+    "auto_plays",
+    "listeners",
+    "listening_minutes",
+    "likes",
+    "song_likes",
+    "followers",
+)
+_SET_FIELDS = ("id", "title", "date", "url", "views", "plays", "listeners", "likes")
+_SONG_FIELDS = ("song_id", "set_id", "title", "artist", "plays", "likes")
+
+
+def stats_reading(raw: dict[str, Any]) -> SwingStationStatsIngest:
+    """SwingStation's ``GET /stats`` answer, as the API stores it: totals,
+    each set's numbers and the top songs. The rest (daily numbers, audience,
+    who liked what) is not kept."""
+
+    def pick(row: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+        return {k: row[k] for k in keys if row.get(k) is not None}
+
+    return SwingStationStatsIngest.model_validate(
+        {
+            "totals": pick(raw.get("totals") or {}, _TOTALS),
+            "sets": [
+                pick(s, _SET_FIELDS) for s in raw.get("sets") or [] if s.get("id")
+            ],
+            "top_songs": [
+                pick(s, _SONG_FIELDS)
+                for s in raw.get("top_songs") or []
+                if s.get("song_id") and s.get("title")
+            ],
+        }
+    )
+
+
+def stats_due(now: dt.datetime | None = None) -> bool:
+    """Whether the latest stored reading is older than
+    :data:`~music_history_cog.config.SWINGSTATION_STATS_EVERY_HOURS`."""
+    try:
+        latest = api_client().get_swingstation_stats()
+    except KaianoApiError as exc:
+        if exc.status_code == 404:
+            return True
+        raise
+    age = (now or dt.datetime.now(dt.UTC)) - latest.captured_at
+    return age >= dt.timedelta(hours=config.SWINGSTATION_STATS_EVERY_HOURS)
+
+
+def pull_stats(ss: SwingStationAPI) -> SwingStationTotals | None:
+    """Read SwingStation's stats and store them, when due: the totals
+    stored, or None when not due. Raises on failure."""
+    if not stats_due():
+        return None
+    reading = stats_reading(ss.stats())
+    api_client().ingest_swingstation_stats(reading)
+    return reading.totals

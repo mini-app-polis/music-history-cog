@@ -99,6 +99,11 @@ does not have yet needs an entry in `SWINGSTATION_NEW_EVENTS` (`config.py`):
 its city, and optionally country and type. Until it has one, its sets are
 skipped and named in the run report (`swingstation_unmapped_venue`).
 
+With the key, the DJ's SwingStation stats (totals, each set's numbers and
+the top songs) are also read and stored in the API every
+`SWINGSTATION_STATS_EVERY_HOURS` (default 6) hours, with or without Spotify;
+the run report counts the plays, likes and followers when it takes one.
+
 A set's start time is the one the API holds, else the start of the
 `GOOGLE_CALENDAR_ID` event its tracks' play times overlap, else its first
 track's play time, else 17:00.

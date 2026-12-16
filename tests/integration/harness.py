@@ -322,6 +322,7 @@ class FakeApi:
     router: respx.MockRouter
     calls: dict[str, list[dict]] = field(default_factory=dict)
     sets: list[dict] = field(default_factory=list)
+    stats_readings: list[dict] = field(default_factory=list)
     auth: list[str] = field(default_factory=list)
     hosts: list[str] = field(default_factory=list)
     _faults: dict[str, list[int]] = field(default_factory=dict)
@@ -344,6 +345,30 @@ class FakeApi:
                 "set_date": set_date,
                 "venue": venue,
             }
+        )
+
+    def _store_stats(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        self.calls.setdefault("/v1/swingstation/stats", []).append(body)
+        now = dt.datetime.now(dt.UTC).isoformat()
+        self.stats_readings.append({**body, "captured_at": now})
+        return httpx.Response(
+            200,
+            json={
+                "data": {"captured_at": now},
+                "meta": {"count": 1, "total": 1, "version": "test"},
+            },
+        )
+
+    def _latest_stats(self, _request: httpx.Request) -> httpx.Response:
+        if not self.stats_readings:
+            return httpx.Response(404, json={"detail": "No SwingStation stats yet"})
+        return httpx.Response(
+            200,
+            json={
+                "data": self.stats_readings[-1],
+                "meta": {"count": 1, "total": 1, "version": "test"},
+            },
         )
 
     def set_named(self, source_file: str) -> dict:
@@ -474,6 +499,8 @@ def install_api(router: respx.MockRouter, api: FakeApi, base: str) -> None:
     router.post(url__regex=rf"{re.escape(base)}/v1/sets/[^/]+/publishing$").mock(
         side_effect=api._publishing
     )
+    router.post(f"{base}/v1/swingstation/stats").mock(side_effect=api._store_stats)
+    router.get(f"{base}/v1/swingstation/stats").mock(side_effect=api._latest_stats)
 
 
 # ── Spotify ──────────────────────────────────────────────────────────────
@@ -636,6 +663,19 @@ class FakeSwingStation:
 
     def events(self) -> list[SwingStationEvent]:
         return list(self.events_listed)
+
+    def stats(self) -> dict:
+        return {
+            "dj": "DJ Marvel",
+            "totals": {"sets": 1, "plays": 12, "likes": 3, "followers": 4},
+            "sets": [
+                {"id": "ss-1", "title": "MADjam", "event": {"id": "e"}, "plays": 12}
+            ],
+            "top_songs": [
+                {"song_id": "t1", "title": "Adorn", "artist": "Miguel", "plays": 5}
+            ],
+            "audience": {"devices": 9},
+        }
 
     def publish_social(
         self, social: SocialSet, *, replace: bool = False, dry_run: bool = False

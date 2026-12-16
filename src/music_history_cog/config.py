@@ -49,6 +49,8 @@ SWINGSTATION_BACKFILL_FROM = dt.date.fromisoformat(
     os.getenv("SWINGSTATION_BACKFILL_FROM", "1990-01-01")
 )
 SWINGSTATION_MAX_PER_RUN = int(os.getenv("SWINGSTATION_MAX_PER_RUN", "2"))
+# How often SwingStation's stats are read and stored (hours).
+SWINGSTATION_STATS_EVERY_HOURS = float(os.getenv("SWINGSTATION_STATS_EVERY_HOURS", "6"))
 
 # A set's venue is its SwingStation event. A venue SwingStation already has
 # is found by name; one it does not have is created from its entry here:
@@ -79,6 +81,7 @@ def effective_settings() -> dict[str, object]:
         "TIDAL_REPAIR_MAX_PER_RUN": TIDAL_REPAIR_MAX_PER_RUN,
         "SWINGSTATION_BACKFILL_FROM": SWINGSTATION_BACKFILL_FROM.isoformat(),
         "SWINGSTATION_MAX_PER_RUN": SWINGSTATION_MAX_PER_RUN,
+        "SWINGSTATION_STATS_EVERY_HOURS": SWINGSTATION_STATS_EVERY_HOURS,
     }
 
 

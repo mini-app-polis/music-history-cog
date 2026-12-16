@@ -301,3 +301,64 @@ def test_held_sets_pages_the_api(monkeypatch) -> None:
 
     assert set(held) == {sheet.name, _sheet(2).name}
     assert client.list_sets.call_args_list[1].kwargs == {"limit": 200, "offset": 200}
+
+
+# ── stats ─────────────────────────────────────────────────────────────────
+
+
+def test_a_reading_keeps_totals_sets_and_top_songs_only() -> None:
+    reading = sp_mod.stats_reading(
+        {
+            "dj": "x",
+            "totals": {"plays": 5, "listening_minutes": 2.5, "unknown": 1},
+            "sets": [
+                {"id": "s1", "event": {"id": "e"}, "plays": 5},
+                {"title": "no id"},
+            ],
+            "top_songs": [{"song_id": "t", "title": "Adorn"}, {"song_id": "u"}],
+            "audience": {},
+        }
+    )
+    assert reading.totals.plays == 5 and reading.totals.listening_minutes == 2.5
+    assert [s.id for s in reading.sets] == ["s1"]
+    assert [s.song_id for s in reading.top_songs] == ["t"]
+
+
+def _api_with_latest(monkeypatch, latest):
+    client = MagicMock()
+    if isinstance(latest, Exception):
+        client.get_swingstation_stats.side_effect = latest
+    else:
+        client.get_swingstation_stats.return_value = SimpleNamespace(captured_at=latest)
+    monkeypatch.setattr(sp_mod, "api_client", lambda: client)
+    return client
+
+
+def test_stats_are_due_with_none_stored_or_an_old_reading(monkeypatch) -> None:
+    from mini_app_polis.api import KaianoApiError
+
+    now = dt.datetime(2026, 12, 16, 12, tzinfo=dt.UTC)
+    _api_with_latest(monkeypatch, KaianoApiError(404, "none", "/v1/swingstation/stats"))
+    assert sp_mod.stats_due(now)
+    _api_with_latest(monkeypatch, now - dt.timedelta(hours=7))
+    assert sp_mod.stats_due(now)
+    _api_with_latest(monkeypatch, now - dt.timedelta(hours=1))
+    assert not sp_mod.stats_due(now)
+    _api_with_latest(monkeypatch, KaianoApiError(500, "down", "/v1/swingstation/stats"))
+    with pytest.raises(KaianoApiError):
+        sp_mod.stats_due(now)
+
+
+def test_pull_stats_stores_a_reading_only_when_due(monkeypatch) -> None:
+    client = _api_with_latest(monkeypatch, dt.datetime.now(dt.UTC))
+    ss = MagicMock()
+    assert sp_mod.pull_stats(ss) is None
+    ss.stats.assert_not_called()
+
+    client.get_swingstation_stats.return_value = SimpleNamespace(
+        captured_at=dt.datetime.now(dt.UTC) - dt.timedelta(days=1)
+    )
+    ss.stats.return_value = {"totals": {"plays": 3}}
+    totals = sp_mod.pull_stats(ss)
+    assert totals is not None and totals.plays == 3
+    client.ingest_swingstation_stats.assert_called_once()
