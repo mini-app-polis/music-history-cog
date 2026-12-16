@@ -70,7 +70,8 @@ its Spotify steps; see [SPOTIFY_SETUP.md](SPOTIFY_SETUP.md#when-the-token-has-ex
 not counted as a failure). The refresh token comes from signing in once at
 the API's `/v1/tidal/authorize`, which saves it to Doppler.
 
-`TIDAL_RADIO_PLAYLIST_ID` is the TIDAL radio playlist. Unset, new sets'
+`TIDAL_RADIO_PLAYLIST_ID` is the TIDAL radio playlist, trimmed to its newest
+200 tracks after each new set, as Spotify's is. Unset, new sets'
 tracks are not added to a radio playlist, with a warning; it is not a failure.
 
 The repair pass gives every set played on or after `TIDAL_BACKFILL_FROM`

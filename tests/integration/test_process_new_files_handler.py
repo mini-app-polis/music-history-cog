@@ -518,6 +518,7 @@ def test_tidal_gets_a_set_playlist_the_radio_tracks_and_a_snapshot(
     assert set_playlist is not None
     assert tidal.playlists[set_playlist.id]["tracks"] == ["t1"]
     assert tidal.playlists["td-radio"]["tracks"] == ["t1"]
+    assert tidal.trimmed == [("td-radio", 200)]
     [snapshot] = api.bodies("/v1/tidal/playlists")
     assert {p["name"] for p in snapshot["playlists"]} == {"WCS Radio", SET_NAME}
     assert {p["owner_id"] for p in snapshot["playlists"]} == {"210011912"}

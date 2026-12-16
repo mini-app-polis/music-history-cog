@@ -516,6 +516,7 @@ class FakeTidal:
         self.catalog: dict[str, list[TidalTrack]] = {}
         self.playlists: dict[str, dict] = {}
         self.searches: list[str] = []
+        self.trimmed: list[tuple[str, int]] = []
         self._faults: dict[str, list[BaseException]] = {}
 
     def fail(self, method: str, exc: BaseException, *, times: int = 1) -> None:
@@ -550,6 +551,13 @@ class FakeTidal:
     def add_tracks(self, playlist_id: str, track_ids: list[str]) -> None:
         self._enter(f"add_tracks:{playlist_id}")
         self.playlists[playlist_id]["tracks"].extend(track_ids)
+
+    def trim_playlist(self, playlist_id: str, limit: int = 200) -> int:
+        tracks = self.playlists[playlist_id]["tracks"]
+        excess = max(len(tracks) - limit, 0)
+        del tracks[:excess]
+        self.trimmed.append((playlist_id, limit))
+        return excess
 
     def owned_playlists(self) -> list[TidalPlaylist]:
         self._enter("owned_playlists")
