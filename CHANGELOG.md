@@ -1,3 +1,15 @@
+# [1.3.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.2.0...v1.3.0) (2026-12-16)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.22.0 ([14265a5](https://github.com/mini-app-polis/music-history-cog/commit/14265a5afe2a699c79b6de23464078167337d734))
+
+
+### Features
+
+* trim the TIDAL radio playlist to its newest 200 tracks ([7ae6299](https://github.com/mini-app-polis/music-history-cog/commit/7ae629936cb598bbd2418a2ac4f0f0e023fecd6c))
+
 # [1.2.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.1.0...v1.2.0) (2026-12-16)
 
 
