@@ -1,3 +1,10 @@
+## [1.6.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.6.0...v1.6.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* log a TIDAL client that cannot start as a warning, and document the TIDAL and SwingStation settings ([d535332](https://github.com/mini-app-polis/music-history-cog/commit/d535332a5f6e5418ea83751ec94357a4a4e46bec))
+
 # [1.6.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.5.0...v1.6.0) (2026-12-16)
 
 
