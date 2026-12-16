@@ -102,3 +102,98 @@ def test_today_is_the_sets_timezone(monkeypatch) -> None:
     kiritimati = repair.today()
     monkeypatch.setattr(config, "TIMEZONE", "Pacific/Pago_Pago")  # UTC-11
     assert (kiritimati - repair.today()).days == 1
+
+
+def _tidal_sheets(monkeypatch, *days: int) -> list:
+    sheets = [
+        repair.SetSheet(f"s{d}", f"2026-10-0{d} Social", dt.date(2026, 10, d), "Social")
+        for d in sorted(days, reverse=True)
+    ]
+    monkeypatch.setattr(repair, "recent_set_sheets", lambda *_a: sheets)
+    monkeypatch.setattr(repair, "api_base_url", lambda: "")
+    monkeypatch.setattr(repair, "read_tracks_from_sheet", lambda *_a: [])
+    monkeypatch.setattr(repair, "shared_deadline_passed", lambda: False)
+    return sheets
+
+
+def test_a_failed_tidal_listing_is_reported_and_owes_nothing(monkeypatch) -> None:
+    _tidal_sheets(monkeypatch, 4)
+    td = MagicMock()
+    td.owned_playlists.side_effect = RuntimeError("down")
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+    )
+
+    assert result.failed == [("tidal playlists", "listing: down")]
+    assert not result.tidal_token_expired
+
+
+def test_tidal_job_failures_are_named(monkeypatch) -> None:
+    _tidal_sheets(monkeypatch, 3, 4)
+    td = MagicMock()
+    td.owned_playlists.return_value = []
+    outcomes = iter(
+        [RuntimeError("boom"), repair.TidalTokenExpired("x")]  # type: ignore[attr-defined]
+    )
+
+    def fake_sync(*_a, **_k):
+        exc = next(outcomes)
+        raise exc
+
+    monkeypatch.setattr(repair, "sync_set_to_tidal", fake_sync)
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+    )
+
+    assert [what for _, what in result.failed] == [
+        "tidal playlist: boom",
+        "tidal playlist: x",
+    ]
+
+
+def test_a_refused_tidal_token_leaves_the_rest_pending(monkeypatch) -> None:
+    from music_history_cog.tidal_sync import TidalOutcome
+
+    _tidal_sheets(monkeypatch, 2, 3, 4)
+    monkeypatch.setattr(repair.config, "TIDAL_REPAIR_MAX_PER_RUN", 3)
+    td = MagicMock()
+    td.owned_playlists.return_value = []
+    calls: list[str] = []
+
+    def fake_sync(_td, name, _tracks, *, feed_radio):
+        assert feed_radio is False
+        calls.append(name)
+        return TidalOutcome(False, "refused", token_expired=True)
+
+    monkeypatch.setattr(repair, "sync_set_to_tidal", fake_sync)
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+    )
+
+    assert calls == ["2026-10-04 Social"]
+    assert result.tidal_token_expired
+    assert result.pending == 2
+    assert result.failed == []
+
+
+def test_a_not_ok_tidal_outcome_is_a_named_failure(monkeypatch) -> None:
+    from music_history_cog.tidal_sync import TidalOutcome
+
+    _tidal_sheets(monkeypatch, 4)
+    td = MagicMock()
+    td.owned_playlists.return_value = []
+    monkeypatch.setattr(
+        repair,
+        "sync_set_to_tidal",
+        lambda *_a, **_k: TidalOutcome(False, "radio: x", created=True),
+    )
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+    )
+
+    assert result.tidal_published == ["2026-10-04 Social"]
+    assert result.failed == [("2026-10-04 Social", "tidal playlist: radio: x")]

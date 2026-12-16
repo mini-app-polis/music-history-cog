@@ -15,10 +15,12 @@ from harness import (
     FakeApi,
     FakeGoogle,
     FakeSpotify,
+    FakeTidal,
     run_body,
     sqs_event,
     sqs_record,
 )
+from mini_app_polis.tidal import TidalTokenExpired, TidalTrack
 
 from music_history_cog import repair
 
@@ -317,3 +319,100 @@ def test_repairs_stop_at_the_deadline_and_the_rest_wait_for_the_next_run(
     handler(_event("msg-2"))
 
     assert [b["source_file"] for b in api.bodies("/v1/ingest")] == names
+
+
+# ── TIDAL: repair and backfill ───────────────────────────────────────────
+
+
+@pytest.fixture
+def tidal_catalog(tidal: FakeTidal) -> FakeTidal:
+    tidal.catalog["Bruno Mars Leave The Door Open"] = [
+        TidalTrack("t-leave", "Leave The Door Open", None, 242.0, None)
+    ]
+    tidal.catalog["Miguel Adorn"] = [TidalTrack("t-adorn", "Adorn", None, 193.0, None)]
+    return tidal
+
+
+def _set_named(google: FakeGoogle, name: str, api: FakeApi) -> None:
+    drive = google.drive
+    year = drive.ensure_folder(DJ_SETS_FOLDER, name[:4])
+    drive.add_sheet(year, f"{name}.csv", SET_CSV)
+    api.has_set(name, name[:10], name[11:])
+
+
+def test_a_set_without_a_tidal_playlist_gets_one_without_feeding_the_radio(
+    google: FakeGoogle, api: FakeApi, tidal_catalog: FakeTidal, handler
+) -> None:
+    name = _name(3, "TC Rebels")
+    _imported_earlier(google, name, in_api=api)
+
+    handler(_event())
+
+    playlist = tidal_catalog.find_playlist_by_name(name)
+    assert playlist is not None
+    assert tidal_catalog.playlists[playlist.id]["tracks"] == ["t-leave", "t-adorn"]
+    assert tidal_catalog.playlists["td-radio"]["tracks"] == []
+    assert "tidal playlist (repaired)" in api.reports()[0]["description"]
+    [snapshot] = api.bodies("/v1/tidal/playlists")
+    assert name in {p["name"] for p in snapshot["playlists"]}
+
+
+def test_the_backfill_reaches_back_to_its_date_beyond_the_lookback(
+    google: FakeGoogle,
+    api: FakeApi,
+    catalog: FakeSpotify,
+    tidal_catalog: FakeTidal,
+    handler,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spotify's repair stops at the lookback; TIDAL's goes to its own date."""
+    monkeypatch.setattr("music_history_cog.config.REPAIR_LOOKBACK_DAYS", 10)
+    monkeypatch.setattr("music_history_cog.config.TIDAL_BACKFILL_FROM", _days_ago(40))
+    old = _name(30, "Old Social")
+    too_old = _name(50, "Ancient Social")
+    for name in (old, too_old):
+        _set_named(google, name, api)
+
+    handler(_event())
+
+    assert tidal_catalog.find_playlist_by_name(old) is not None
+    assert tidal_catalog.find_playlist_by_name(too_old) is None
+    assert catalog.find_playlist_by_name(old) is None
+
+
+def test_the_tidal_backfill_has_its_own_cap_newest_first(
+    google: FakeGoogle,
+    api: FakeApi,
+    tidal_catalog: FakeTidal,
+    handler,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("music_history_cog.config.TIDAL_REPAIR_MAX_PER_RUN", 2)
+    names = [_name(days, f"Social {days}") for days in (2, 4, 6)]
+    for name in names:
+        _set_named(google, name, api)
+
+    handler(_event())
+
+    made = {p["name"] for p in tidal_catalog.playlists.values()} - {"WCS Radio"}
+    assert made == set(names[:2])
+    assert "1 repairs pending" in api.reports()[0]["description"]
+
+    handler(_event("msg-2"))
+    made = {p["name"] for p in tidal_catalog.playlists.values()} - {"WCS Radio"}
+    assert made == set(names)
+
+
+def test_an_expired_tidal_token_in_the_backfill_is_reported_once(
+    google: FakeGoogle, api: FakeApi, tidal_catalog: FakeTidal, handler
+) -> None:
+    for days in (2, 4):
+        _set_named(google, _name(days, f"Social {days}"), api)
+    tidal_catalog.fail("owned_playlists", TidalTokenExpired("refused"))
+
+    handler(_event())
+
+    description = api.reports()[0]["description"]
+    assert description.count("tidal_token_expired") == 1
+    assert "/v1/tidal/authorize" in description
+    assert api.bodies("/v1/tidal/playlists") == []

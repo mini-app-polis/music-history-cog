@@ -73,6 +73,10 @@ the API's `/v1/tidal/authorize`, which saves it to Doppler.
 `TIDAL_RADIO_PLAYLIST_ID` is the TIDAL radio playlist. Unset, new sets'
 tracks are not added to a radio playlist, with a warning; it is not a failure.
 
+The repair pass gives every set played on or after `TIDAL_BACKFILL_FROM`
+(default 2026-01-01) its TIDAL playlist, at most `TIDAL_REPAIR_MAX_PER_RUN`
+(default 3) per sweep; a backfilled playlist never feeds the radio.
+
 TIDAL is independent of Spotify: its failures count as `tidal_failed`, and a
 refused token as `tidal_token_expired` (reported once per run, with the
 sign-in link), never as Spotify's.

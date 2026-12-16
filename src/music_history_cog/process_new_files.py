@@ -11,7 +11,7 @@ from mini_app_polis.environment import api_base_url, env_var_name, is_production
 from mini_app_polis.google import GoogleAPI
 from mini_app_polis.lambda_worker import RunOutOfTime
 from mini_app_polis.spotify import SpotifyTokenExpired
-from mini_app_polis.tidal import TidalTokenExpired
+from mini_app_polis.tidal import TidalAPI, TidalTokenExpired
 
 import music_history_cog.config as config
 from music_history_cog._pipeline_eval import (
@@ -106,6 +106,7 @@ class CsvPipelineStats:
     #: later run by the per-run cap.
     repaired_ingest: list[str] = field(default_factory=list)
     repaired_playlists: list[str] = field(default_factory=list)
+    repaired_tidal_playlists: list[str] = field(default_factory=list)
     repair_failures: list[tuple[str, str]] = field(default_factory=list)
     repairs_pending: int = 0
     #: The run deadline passed during the repair pass or the playlist
@@ -1181,13 +1182,18 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
     # API or without their playlist (repair.py). Before the snapshot, so a
     # recreated playlist is in it. Sets this run imported are skipped —
     # their jobs ran minutes ago, and a failure there is next run's repair.
+    td = _tidal_client_for_run(stats)
     repair = repair_recent_sets(
         g,
         sp=sp,
+        td=td,
         skip={set_name(label) for label in stats.imported_set_labels},
     )
     stats.repaired_ingest = repair.ingested
     stats.repaired_playlists = repair.published
+    stats.repaired_tidal_playlists = repair.tidal_published
+    if repair.tidal_token_expired:
+        _record_tidal_token_expired(stats)
     stats.repair_failures = repair.failed
     stats.repairs_pending = repair.pending
     if shared_deadline_passed():
@@ -1220,7 +1226,7 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
 
     # TIDAL's snapshot, every run, on its own client: a TIDAL failure here
     # never touches Spotify's counters, nor the reverse.
-    _push_tidal_snapshot(stats)
+    _push_tidal_snapshot(stats, td)
 
     # Whether this run had anything in front of it at all. A scheduled
     # sweep over an empty folder is an idle tick; a sweep that saw files
@@ -1255,6 +1261,8 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         report.created("dj set in the API (repaired)", name)
     for name in stats.repaired_playlists:
         report.created("spotify playlist (repaired)", name)
+    for name in stats.repaired_tidal_playlists:
+        report.created("tidal playlist (repaired)", name)
     if stats.repairs_pending:
         report.count("repairs_pending", stats.repairs_pending)
     if stats.duplicate_csv:
@@ -1277,23 +1285,33 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
     report.send(notable=saw_input)
 
 
-def _push_tidal_snapshot(stats: CsvPipelineStats) -> None:
+def _tidal_client_for_run(stats: CsvPipelineStats) -> TidalAPI | None:
+    """One TIDAL client for the repair pass and the snapshot, or None.
+
+    None when TIDAL is not set up (skipped quietly), its token was already
+    refused this run, or the client would not build (counted).
+    """
+    if stats.tidal_token_expired or missing_tidal_settings():
+        return None
+    td = get_tidal_client()
+    if td is None:
+        get_prefect_logger().error(
+            "❌ TIDAL client could not be initialized — "
+            "TIDAL playlists not repaired, snapshot not pushed"
+        )
+        stats.tidal_failed += 1
+    return td
+
+
+def _push_tidal_snapshot(stats: CsvPipelineStats, td: TidalAPI | None) -> None:
     """Push the owner's TIDAL playlists to the API. Never raises."""
     logger = get_prefect_logger()
-    if stats.tidal_token_expired:
-        logger.warning("TIDAL token expired — TIDAL snapshot not pushed")
-        return
-    if missing_tidal_settings():
-        # get_tidal_client and the per-set step have said which.
+    if td is None or stats.tidal_token_expired:
+        # Not set up, refused, or not built: each was said where it happened.
         return
     if stats.stopped_at_deadline or shared_deadline_passed():
         logger.warning("⚠️ Run deadline passed — TIDAL playlist snapshot skipped")
         stats.stopped_at_deadline = True
-        return
-    td = get_tidal_client()
-    if td is None:
-        logger.error("❌ TIDAL client could not be initialized — snapshot not pushed")
-        stats.tidal_failed += 1
         return
     try:
         push = push_tidal_playlists_to_api(td)

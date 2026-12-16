@@ -1159,7 +1159,7 @@ def _flow_with_expired_token(monkeypatch, *, api_url: str):
     g = SimpleNamespace(drive=SimpleNamespace(list_files=MagicMock(return_value=[])))
     seen_sp = []
 
-    def fake_repair(_g, *, sp, skip):
+    def fake_repair(_g, *, sp, td, skip):  # noqa: ARG001
         seen_sp.append(sp)
         return RepairResult()
 
