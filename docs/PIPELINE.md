@@ -85,9 +85,13 @@ trigger that arrives after its files were already handled finds nothing.
      4. **Archive** the CSV into the year's `Archive` folder.
      5. **Spotify:** the set's own playlist; if that playlist was newly
         created, its tracks also go on the radio playlist.
+     6. **TIDAL:** the same, on TIDAL, independently: a track is matched by
+        artist and title, and by the sheet's length (within three seconds)
+        where it has one.
 3. **Repair pass** over recent sets (below).
 4. **Spotify playlist snapshot** pushed to `POST /v1/spotify/playlists`, every
-   sweep that has Spotify credentials.
+   sweep that has Spotify credentials, and the **TIDAL** one to
+   `POST /v1/tidal/playlists`, every sweep that has TIDAL's.
 5. **One run report.**
 
 **Ingest before archive.** A CSV leaves the drop zone only once the API has

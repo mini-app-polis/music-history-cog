@@ -11,6 +11,7 @@ from mini_app_polis.environment import api_base_url, env_var_name, is_production
 from mini_app_polis.google import GoogleAPI
 from mini_app_polis.lambda_worker import RunOutOfTime
 from mini_app_polis.spotify import SpotifyTokenExpired
+from mini_app_polis.tidal import TidalTokenExpired
 
 import music_history_cog.config as config
 from music_history_cog._pipeline_eval import (
@@ -30,6 +31,13 @@ from music_history_cog.spotify_sync import (
     push_playlists_to_api,
     reauth_url,
     sync_set_to_spotify,
+)
+from music_history_cog.tidal_sync import (
+    get_tidal_client,
+    missing_tidal_settings,
+    push_tidal_playlists_to_api,
+    sign_in_url,
+    sync_set_to_tidal,
 )
 
 log = logger_mod.get_logger()
@@ -58,6 +66,10 @@ class CsvPipelineStats:
     #: after it is skipped rather than counted in spotify_failed, because
     #: none of them can work until the token is renewed.
     spotify_token_expired: bool = False
+    #: TIDAL's counterparts, kept apart from Spotify's: either service can
+    #: fail, or be switched off, without touching the other.
+    tidal_failed: int = 0
+    tidal_token_expired: bool = False
     bad_filename_in_file: int = 0  # post-import path: could not extract date/venue
     ingest_skipped_no_tracks: int = 0
     ingest_skipped_env_missing: int = 0
@@ -131,6 +143,8 @@ def _real_issue(stats: CsvPipelineStats) -> bool:
         or stats.ingest_client_unavailable > 0
         or stats.spotify_failed > 0
         or stats.spotify_token_expired
+        or stats.tidal_failed > 0
+        or stats.tidal_token_expired
         or stats.bad_filename_in_file > 0
         or stats.track_read_failed > 0
         or stats.archive_move_failed > 0
@@ -157,6 +171,9 @@ _ISSUE_FIELDS: tuple[tuple[str, str | None], ...] = (
     ("spotify_failed", None),
     # Its note carries the re-auth link, so it is built in _issue_counts.
     ("spotify_token_expired", None),
+    ("tidal_failed", None),
+    # Its note carries the sign-in link, built in _issue_counts.
+    ("tidal_token_expired", None),
     ("bad_filename_in_file", None),
     ("track_read_failed", None),
     (
@@ -171,7 +188,7 @@ _ISSUE_FIELDS: tuple[tuple[str, str | None], ...] = (
         "duplicate_check_failed",
         "flagged possible_duplicate_ rather than risk a double import",
     ),
-    ("post_import_failed", "set imported; Spotify sync raised afterwards"),
+    ("post_import_failed", "set imported; a playlist sync raised afterwards"),
     (
         "rollback_failed",
         "sheet left in the year folder after a failed ingest — delete it by "
@@ -194,6 +211,8 @@ def _issue_counts(stats: CsvPipelineStats) -> list[tuple[str, int, str | None]]:
         if count:
             if name == "spotify_token_expired":
                 note = _token_expired_note()
+            elif name == "tidal_token_expired":
+                note = _tidal_token_expired_note()
             out.append((name, count, note))
     return out
 
@@ -205,6 +224,14 @@ def _token_expired_note() -> str:
         f"re-authorise: {url}"
         if url
         else "run scripts/get_spotify_refresh_token.py to renew it"
+    )
+
+
+def _tidal_token_expired_note() -> str:
+    """What to do about an expired TIDAL token, with the link when known."""
+    url = sign_in_url()
+    return "TIDAL token expired — " + (
+        f"sign in again: {url}" if url else "sign in again through the API"
     )
 
 
@@ -243,6 +270,8 @@ def _common_eval(stats: CsvPipelineStats) -> dict:
         "ingest_failed": stats.ingest_failed,
         "spotify_failed": stats.spotify_failed,
         "spotify_token_expired": stats.spotify_token_expired,
+        "tidal_failed": stats.tidal_failed,
+        "tidal_token_expired": stats.tidal_token_expired,
         "bad_filename_in_file": stats.bad_filename_in_file,
         "track_read_failed": stats.track_read_failed,
         "archive_move_failed": stats.archive_move_failed,
@@ -678,6 +707,64 @@ def _record_token_expired(stats: CsvPipelineStats | None) -> None:
         stats.spotify_token_expired = True
 
 
+def _sync_set_to_tidal(
+    sheet_id: str,
+    set_name: str,
+    label: str,
+    g: GoogleAPI,
+    stats: CsvPipelineStats | None = None,
+    tracks: list[dict] | None = None,
+) -> None:
+    """Publish one set to TIDAL, as _sync_set_to_spotify does to Spotify.
+
+    Never raises, and counts only TIDAL's counters.
+    """
+    logger = get_prefect_logger()
+    missing = missing_tidal_settings()
+    if missing:
+        logger.warning(
+            "TIDAL settings incomplete (%s not set) — skipping TIDAL sync for %s",
+            ", ".join(missing),
+            label,
+        )
+        return
+    if stats is not None and stats.tidal_token_expired:
+        logger.warning("TIDAL token expired — skipping TIDAL sync for %s", label)
+        return
+    try:
+        td = get_tidal_client()
+        if td is None:
+            logger.error(
+                "❌ TIDAL client could not be initialized — skipping TIDAL sync for %s",
+                label,
+            )
+            if stats is not None:
+                stats.tidal_failed += 1
+            return
+        if tracks is None:
+            tracks = read_tracks_from_sheet(g, sheet_id)
+        outcome = sync_set_to_tidal(td, set_name, tracks)
+        if outcome.token_expired:
+            _record_tidal_token_expired(stats)
+        elif not outcome.ok:
+            logger.error("❌ TIDAL sync failed for %s: %s", label, outcome.detail)
+            if stats is not None:
+                stats.tidal_failed += 1
+    except Exception as e:
+        logger.error("❌ TIDAL sync failed for %s: %s", label, e)
+        if stats is not None:
+            stats.tidal_failed += 1
+
+
+def _record_tidal_token_expired(stats: CsvPipelineStats | None) -> None:
+    """Note that TIDAL refused the refresh token, logging it once per run."""
+    if stats is not None and stats.tidal_token_expired:
+        return
+    get_prefect_logger().error("❌ %s", _tidal_token_expired_note())
+    if stats is not None:
+        stats.tidal_token_expired = True
+
+
 def _file_already_in_folder(g: GoogleAPI, file_id: str, folder_id: str) -> bool:
     """Return True if file_id is currently parented under folder_id.
 
@@ -924,6 +1011,16 @@ def _process_csv_at(
                     stats=stats,
                     tracks=tracks,
                 )
+                # After Spotify's, and contained on its own: a TIDAL
+                # failure counts only TIDAL's counters.
+                _sync_set_to_tidal(
+                    sheet_id=sheet_id,
+                    set_name=base_name,
+                    label=base_name,
+                    g=g,
+                    stats=stats,
+                    tracks=tracks,
+                )
             except Exception as post_exc:
                 logger.error(
                     "Post-import step raised for %s (set is imported): %s",
@@ -1121,6 +1218,10 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         if shared_deadline_passed():
             stats.stopped_at_deadline = True
 
+    # TIDAL's snapshot, every run, on its own client: a TIDAL failure here
+    # never touches Spotify's counters, nor the reverse.
+    _push_tidal_snapshot(stats)
+
     # Whether this run had anything in front of it at all. A scheduled
     # sweep over an empty folder is an idle tick; a sweep that saw files
     # reports even when every one of them was skipped, because "there were
@@ -1174,6 +1275,41 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
             report.issue(reason, note if index == 0 else None)
 
     report.send(notable=saw_input)
+
+
+def _push_tidal_snapshot(stats: CsvPipelineStats) -> None:
+    """Push the owner's TIDAL playlists to the API. Never raises."""
+    logger = get_prefect_logger()
+    if stats.tidal_token_expired:
+        logger.warning("TIDAL token expired — TIDAL snapshot not pushed")
+        return
+    if missing_tidal_settings():
+        # get_tidal_client and the per-set step have said which.
+        return
+    if stats.stopped_at_deadline or shared_deadline_passed():
+        logger.warning("⚠️ Run deadline passed — TIDAL playlist snapshot skipped")
+        stats.stopped_at_deadline = True
+        return
+    td = get_tidal_client()
+    if td is None:
+        logger.error("❌ TIDAL client could not be initialized — snapshot not pushed")
+        stats.tidal_failed += 1
+        return
+    try:
+        push = push_tidal_playlists_to_api(td)
+        if push is None:
+            logger.warning(
+                "⚠️ TIDAL playlist push skipped — KAIANO_API_BASE_URL not set"
+            )
+        else:
+            logger.info(
+                "✅ TIDAL playlist sync complete: %s upserted, %s unchanged", *push
+            )
+    except TidalTokenExpired:
+        _record_tidal_token_expired(stats)
+    except Exception as e:
+        logger.error("❌ TIDAL playlist sync failed: %s", e)
+        stats.tidal_failed += 1
 
 
 def _refuse_local_sweep_of_production_drive() -> None:

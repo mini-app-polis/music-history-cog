@@ -39,6 +39,7 @@ from harness import (
     FakeGoogle,
     FakeSheets,
     FakeSpotify,
+    FakeTidal,
     LambdaContext,
     install_api,
 )
@@ -105,6 +106,30 @@ def spotify(monkeypatch: pytest.MonkeyPatch) -> FakeSpotify:
     fake = FakeSpotify()
     fake.playlists["pl-radio"] = {"id": "pl-radio", "name": "WCS Radio", "uris": []}
     monkeypatch.setattr(SpotifyAPI, "from_env", classmethod(lambda _cls: fake))
+    return fake
+
+
+TIDAL_SETTINGS = ("TIDAL_CLIENT_ID", "TIDAL_CLIENT_SECRET", "TIDAL_REFRESH_TOKEN")
+
+
+@pytest.fixture(autouse=True)
+def _no_tidal(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in TIDAL_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("TIDAL_RADIO_PLAYLIST_ID", raising=False)
+
+
+@pytest.fixture
+def tidal(monkeypatch: pytest.MonkeyPatch) -> FakeTidal:
+    """TIDAL settings present, and a fake owner account behind them."""
+    from mini_app_polis.tidal import TidalAPI
+
+    for name in TIDAL_SETTINGS:
+        monkeypatch.setenv(name, f"test-{name.lower()}")
+    monkeypatch.setenv("TIDAL_RADIO_PLAYLIST_ID", "td-radio")
+    fake = FakeTidal()
+    fake.playlists["td-radio"] = {"id": "td-radio", "name": "WCS Radio", "tracks": []}
+    monkeypatch.setattr(TidalAPI, "from_env", classmethod(lambda _cls: fake))
     return fake
 
 
