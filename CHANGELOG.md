@@ -1,3 +1,10 @@
+# [1.6.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.5.0...v1.6.0) (2026-12-16)
+
+
+### Features
+
+* re-match recent sets daily, refill playlists that gain tracks and republish them to SwingStation ([169b8bf](https://github.com/mini-app-polis/music-history-cog/commit/169b8bfd6ed41ffb6a9c6f1419117e91a2c2b951))
+
 # [1.5.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.4.0...v1.5.0) (2026-12-16)
 
 
