@@ -117,6 +117,7 @@ stored:
 |-----|-----------|--------|
 | API set | `GET /v1/sets` lists a set whose `source_file` is the sheet's name | Ingest from the sheet |
 | Set playlist | The Spotify account has a playlist of that name | Build it from the sheet; as a new playlist, it feeds the radio |
+| TIDAL playlist | The owner's TIDAL account has a playlist of that name | Build it from the sheet; it never feeds the TIDAL radio |
 
 - **Window:** sheets in the year folders dated within `REPAIR_LOOKBACK_DAYS`
   (183, about six months).
@@ -127,7 +128,11 @@ stored:
   or a failed check is a WARN naming the set, retried next sweep. Neither
   fails the run.
 - Playlists are only checked when Spotify credentials are set and the client
-  builds.
+  builds; TIDAL's, likewise, only with TIDAL's settings.
+- **TIDAL backfill:** TIDAL playlists are checked back to
+  `TIDAL_BACKFILL_FROM` (2026-01-01), past the window, under a cap of their
+  own, `TIDAL_REPAIR_MAX_PER_RUN` (3), so the backfill never takes Spotify's
+  or the API's repairs. Those left over count in `repairs_pending`.
 
 ## ingest-live-history
 

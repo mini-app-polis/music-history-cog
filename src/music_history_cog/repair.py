@@ -10,7 +10,13 @@ every set sheet dated within :data:`~music_history_cog.config.REPAIR_LOOKBACK_DA
 
 - **ingested** means ``GET /v1/sets`` lists a set whose ``source_file`` is
   the sheet's name;
-- **published** means the Spotify account has a playlist of that name.
+- **published** means the Spotify account has a playlist of that name;
+- **on TIDAL** means the owner's TIDAL account has a playlist of that name.
+  TIDAL's check reaches back to
+  :data:`~music_history_cog.config.TIDAL_BACKFILL_FROM` rather than the
+  lookback, so this pass is also TIDAL's backfill, under a per-run cap of its
+  own. A TIDAL playlist made here never feeds the radio playlist: these are
+  old sets.
 
 Whatever is missing is redone from the sheet, newest set first, at most
 :data:`~music_history_cog.config.REPAIR_MAX_PER_RUN` jobs per run so a backlog
@@ -34,6 +40,7 @@ from zoneinfo import ZoneInfo
 from mini_app_polis import logger as logger_mod
 from mini_app_polis.environment import api_base_url
 from mini_app_polis.google import GoogleAPI
+from mini_app_polis.tidal import TidalTokenExpired
 
 import music_history_cog.config as config
 from music_history_cog._shared_deadline import shared_deadline_passed
@@ -41,6 +48,7 @@ from music_history_cog._shared_deadline import shared_deadline_passed
 from .api_client import api_client
 from .ingest_to_api import build_ingest_payload, read_tracks_from_sheet
 from .spotify_sync import fetch_all_playlists, sync_set_to_spotify
+from .tidal_sync import sync_set_to_tidal
 
 log = logger_mod.get_logger()
 
@@ -69,6 +77,10 @@ class RepairResult:
 
     ingested: list[str] = field(default_factory=list)
     published: list[str] = field(default_factory=list)
+    #: Sets given their TIDAL playlist (repaired or backfilled).
+    tidal_published: list[str] = field(default_factory=list)
+    #: TIDAL refused the refresh token during the pass.
+    tidal_token_expired: bool = False
     #: ``(set name, what failed)``, one per failed job.
     failed: list[tuple[str, str]] = field(default_factory=list)
     #: Jobs found missing but left for a later run by the per-run cap.
@@ -155,28 +167,32 @@ def repair_recent_sets(
     g: GoogleAPI,
     *,
     sp: Any | None,
+    td: Any | None = None,
     skip: Collection[str] = (),
     on: dt.date | None = None,
 ) -> RepairResult:
     """Redo the missing ingests and playlists of recent sets.
 
     ``sp`` is the Spotify client, or None to leave playlists alone (no
-    credentials, or a client that would not build). ``skip`` names sets
+    credentials, or a client that would not build); ``td`` is TIDAL's, the
+    same way. ``skip`` names sets
     this run already handled. Never raises for a failed check or job — the
     run's own work is done, and a repair that fails is reported and tried
     again next run.
     """
     result = RepairResult()
     since = (on or today()) - dt.timedelta(days=config.REPAIR_LOOKBACK_DAYS)
+    listed_from = min(since, config.TIDAL_BACKFILL_FROM) if td is not None else since
 
     try:
-        sheets = [s for s in recent_set_sheets(g, since) if s.name not in skip]
+        listed = [s for s in recent_set_sheets(g, listed_from) if s.name not in skip]
     except Exception as exc:
         log.error("repair: could not list the set sheets: %s", exc)
         result.failed.append(("set sheets", f"listing: {exc}"))
         return result
-    if not sheets:
+    if not listed:
         return result
+    sheets = [s for s in listed if s.set_date >= since]
 
     owed: list[tuple[SetSheet, str]] = []
     if api_base_url():
@@ -200,7 +216,23 @@ def repair_recent_sets(
     cap = max(config.REPAIR_MAX_PER_RUN, 0)
     result.pending = max(len(owed) - cap, 0)
 
-    jobs = owed[:cap]
+    tidal_owed: list[tuple[SetSheet, str]] = []
+    if td is not None:
+        try:
+            on_tidal = {p.name for p in td.owned_playlists()}
+            tidal_owed = [
+                (s, "tidal")
+                for s in listed
+                if s.set_date >= config.TIDAL_BACKFILL_FROM and s.name not in on_tidal
+            ]
+        except Exception as exc:
+            log.error("repair: could not list the TIDAL playlists: %s", exc)
+            result.failed.append(("tidal playlists", f"listing: {exc}"))
+            result.tidal_token_expired = isinstance(exc, TidalTokenExpired)
+    tidal_cap = max(config.TIDAL_REPAIR_MAX_PER_RUN, 0)
+    result.pending += max(len(tidal_owed) - tidal_cap, 0)
+
+    jobs = owed[:cap] + tidal_owed[:tidal_cap]
     for index, (sheet, job) in enumerate(jobs):
         if shared_deadline_passed():
             # Each job left would only be refused and counted failed. Left
@@ -218,6 +250,26 @@ def repair_recent_sets(
             except Exception as exc:
                 log.error("repair: ingest failed for %s: %s", sheet.name, exc)
                 result.failed.append((sheet.name, f"ingest: {exc}"))
+            continue
+
+        if job == "tidal":
+            if result.tidal_token_expired:
+                result.pending += 1
+                continue
+            try:
+                tracks = read_tracks_from_sheet(g, sheet.sheet_id)
+                assert td is not None  # TIDAL jobs are only owed with a client
+                tidal = sync_set_to_tidal(td, sheet.name, tracks, feed_radio=False)
+            except Exception as exc:
+                log.error("repair: TIDAL playlist failed for %s: %s", sheet.name, exc)
+                result.failed.append((sheet.name, f"tidal playlist: {exc}"))
+                continue
+            if tidal.created:
+                result.tidal_published.append(sheet.name)
+            if tidal.token_expired:
+                result.tidal_token_expired = True
+            elif not tidal.ok:
+                result.failed.append((sheet.name, f"tidal playlist: {tidal.detail}"))
             continue
 
         assert sp is not None  # playlist jobs are only owed with a client

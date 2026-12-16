@@ -1,3 +1,4 @@
+import datetime as dt
 import os
 
 # Settings come from the process environment only: Doppler locally
@@ -33,6 +34,14 @@ TIMEZONE = os.getenv("TIMEZONE", "America/Chicago")
 REPAIR_LOOKBACK_DAYS = int(os.getenv("REPAIR_LOOKBACK_DAYS", "183"))
 REPAIR_MAX_PER_RUN = int(os.getenv("REPAIR_MAX_PER_RUN", "3"))
 
+# TIDAL's repair pass doubles as its backfill: every set played on or after
+# TIDAL_BACKFILL_FROM gets a TIDAL playlist, at most TIDAL_REPAIR_MAX_PER_RUN
+# per run, a cap of its own so the backfill never starves Spotify's repairs.
+TIDAL_BACKFILL_FROM = dt.date.fromisoformat(
+    os.getenv("TIDAL_BACKFILL_FROM", "2026-01-01")
+)
+TIDAL_REPAIR_MAX_PER_RUN = int(os.getenv("TIDAL_REPAIR_MAX_PER_RUN", "3"))
+
 # SPOTIPY_REDIRECT_URI and LOGGING_LEVEL are read by common-python-utils
 # (mini_app_polis.config, mini_app_polis.logger), not here.
 
@@ -51,6 +60,8 @@ def effective_settings() -> dict[str, object]:
         "TIMEZONE": TIMEZONE,
         "REPAIR_LOOKBACK_DAYS": REPAIR_LOOKBACK_DAYS,
         "REPAIR_MAX_PER_RUN": REPAIR_MAX_PER_RUN,
+        "TIDAL_BACKFILL_FROM": TIDAL_BACKFILL_FROM.isoformat(),
+        "TIDAL_REPAIR_MAX_PER_RUN": TIDAL_REPAIR_MAX_PER_RUN,
     }
 
 
