@@ -34,7 +34,7 @@ from music_history_cog.spotify_sync import (
     reauth_url,
     sync_set_to_spotify,
 )
-from music_history_cog.swingstation_publish import publish_sets
+from music_history_cog.swingstation_publish import publish_sets, pull_stats
 from music_history_cog.tidal_sync import (
     get_tidal_client,
     missing_tidal_settings,
@@ -136,6 +136,10 @@ class CsvPipelineStats:
     swingstation_unmapped: list[tuple[str, str]] = field(default_factory=list)
     swingstation_pending: int = 0
     swingstation_daily_limit: bool = False
+    #: The SwingStation totals stored this run, when a reading was due.
+    swingstation_totals: dict[str, float] | None = None
+    #: The stats reading was due and could not be taken or stored.
+    swingstation_stats_failed: int = 0
 
     @property
     def swingstation_failed(self) -> int:
@@ -177,6 +181,7 @@ def _real_issue(stats: CsvPipelineStats) -> bool:
         or stats.rollback_failed > 0
         or stats.repair_failed > 0
         or stats.swingstation_failed > 0
+        or stats.swingstation_stats_failed > 0
         or stats.swingstation_unmapped_venue > 0
         or stats.stopped_at_deadline
     )
@@ -226,6 +231,7 @@ _ISSUE_FIELDS: tuple[tuple[str, str | None], ...] = (
     ),
     ("repair_failed", "tried again next run"),
     ("swingstation_failed", "tried again next run"),
+    ("swingstation_stats_failed", "tried again next run"),
     (
         "swingstation_unmapped_venue",
         "venue has no SwingStation event: add it to SWINGSTATION_NEW_EVENTS",
@@ -1305,6 +1311,8 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         report.count("swingstation_pending", stats.swingstation_pending)
     if stats.swingstation_daily_limit:
         report.note("swingstation_daily_limit")
+    for key, value in (stats.swingstation_totals or {}).items():
+        report.count(f"swingstation_{key}", value)
     if stats.repairs_pending:
         report.count("repairs_pending", stats.repairs_pending)
     if stats.duplicate_csv:
@@ -1342,38 +1350,46 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
 def _publish_to_swingstation(
     g: GoogleAPI, stats: CsvPipelineStats, sp: object | None
 ) -> None:
-    """Publish owed sets to SwingStation. Never raises.
+    """Publish owed sets to SwingStation, and store its stats when due.
+    Never raises.
 
-    Skipped, quietly, without SWINGSTATION_API_KEY or a Spotify client.
+    Skipped, quietly, without SWINGSTATION_API_KEY. Publishing also needs a
+    Spotify client (it publishes the Spotify playlist); the stats do not.
     """
-    if sp is None or missing_swingstation_key():
+    if missing_swingstation_key():
         return
     if stats.stopped_at_deadline or shared_deadline_passed():
-        get_prefect_logger().warning(
-            "⚠️ Run deadline passed — SwingStation publishing skipped"
-        )
+        get_prefect_logger().warning("⚠️ Run deadline passed — SwingStation skipped")
         stats.stopped_at_deadline = True
         return
     ss = SwingStationAPI.from_env()
     if ss is None:
         return
+    if sp is not None:
+        try:
+            calendar = CalendarFacade.from_env()
+        except Exception as exc:  # noqa: BLE001 - start times fall back without it
+            get_prefect_logger().warning("Calendar not available: %s", exc)
+            calendar = None
+        result = publish_sets(g, sp=sp, ss=ss, calendar=calendar)
+        stats.swingstation_published = result.published
+        stats.swingstation_failures = result.failed
+        stats.swingstation_unmapped = result.unmapped
+        stats.swingstation_pending = result.pending
+        stats.swingstation_daily_limit = result.daily_limit
+
     try:
-        calendar = CalendarFacade.from_env()
-    except Exception as exc:  # noqa: BLE001 - start times fall back without it
-        get_prefect_logger().warning("Calendar not available: %s", exc)
-        calendar = None
-    result = publish_sets(
-        g,
-        sp=sp,
-        ss=ss,
-        calendar=calendar,
-        skip=(),
-    )
-    stats.swingstation_published = result.published
-    stats.swingstation_failures = result.failed
-    stats.swingstation_unmapped = result.unmapped
-    stats.swingstation_pending = result.pending
-    stats.swingstation_daily_limit = result.daily_limit
+        totals = pull_stats(ss)
+    except Exception as exc:  # noqa: BLE001 - reported, tried again next run
+        get_prefect_logger().error("❌ SwingStation stats not stored: %s", exc)
+        stats.swingstation_stats_failed += 1
+    else:
+        if totals is not None:
+            stats.swingstation_totals = {
+                "plays": totals.plays,
+                "likes": totals.likes,
+                "followers": totals.followers,
+            }
 
 
 def _tidal_client_for_run(stats: CsvPipelineStats) -> TidalAPI | None:

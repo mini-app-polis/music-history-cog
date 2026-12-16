@@ -645,6 +645,24 @@ def test_a_venue_swingstation_lacks_is_skipped_and_named(
     assert "SWINGSTATION_NEW_EVENTS" in description
 
 
+def test_swingstation_stats_are_stored_when_due_and_reported(
+    google: FakeGoogle,
+    api: FakeApi,
+    swingstation: FakeSwingStation,  # noqa: ARG001
+    handler,
+) -> None:
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+    handler(_event())
+    handler(_event("msg-2"))  # within six hours of the first: not due
+
+    [reading] = api.bodies("/v1/swingstation/stats")
+    assert reading["totals"] == {"sets": 1, "plays": 12, "likes": 3, "followers": 4}
+    assert reading["sets"] == [{"id": "ss-1", "title": "MADjam", "plays": 12}]
+    assert reading["top_songs"][0]["title"] == "Adorn"
+    assert "audience" not in reading
+    assert "12 swingstation plays" in api.reports()[0]["description"]
+
+
 def test_without_the_key_swingstation_is_skipped_quietly(
     google: FakeGoogle, api: FakeApi, spotify: FakeSpotify, handler
 ) -> None:
