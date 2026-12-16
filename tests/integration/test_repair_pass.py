@@ -15,6 +15,7 @@ from harness import (
     FakeApi,
     FakeGoogle,
     FakeSpotify,
+    FakeSwingStation,
     FakeTidal,
     run_body,
     sqs_event,
@@ -416,3 +417,65 @@ def test_an_expired_tidal_token_in_the_backfill_is_reported_once(
     assert description.count("tidal_token_expired") == 1
     assert "/v1/tidal/authorize" in description
     assert api.bodies("/v1/tidal/playlists") == []
+
+
+# ── The daily re-match ────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def rematch_hour(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make this run the day's re-match run."""
+    from zoneinfo import ZoneInfo
+
+    from music_history_cog import config
+
+    now = dt.datetime.now(ZoneInfo(config.TIMEZONE))
+    monkeypatch.setattr("music_history_cog.config.REMATCH_HOUR", now.hour)
+
+
+def test_the_rematch_refills_a_playlist_and_republishes_it(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    swingstation: FakeSwingStation,
+    rematch_hour,  # noqa: ARG001
+    handler,
+) -> None:
+    """Adorn was not on Spotify when the set was synced; now it is."""
+    name = _name(3, "MADjam")
+    _imported_earlier(google, name, in_api=api)
+    spotify.playlists["pl-old"] = {"id": "pl-old", "name": name, "uris": [LEAVE]}
+    api.set_named(name).update(swingstation_set_id="ss-9", start_time="20:00:00")
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = LEAVE
+    spotify.catalog[("Miguel", "Adorn")] = ADORN
+
+    handler(_event())
+
+    assert spotify.playlists["pl-old"]["uris"] == [LEAVE, ADORN]
+    assert spotify.playlists["pl-radio"]["uris"] == []
+    [dry_run] = [s for s in swingstation.dry_runs if s.spotify_url.endswith("pl-old")]
+    [upload] = [s for s in swingstation.uploads if s.spotify_url.endswith("pl-old")]
+    assert upload == dry_run and swingstation.replaces == 2
+    assert upload.start_time.isoformat() == "20:00:00"
+    description = api.reports()[0]["description"]
+    assert "spotify playlist (re-matched)" in description
+    assert "swingstation set (republished)" in description
+
+
+def test_outside_its_hour_the_rematch_does_not_run(
+    google: FakeGoogle, api: FakeApi, spotify: FakeSpotify, handler, monkeypatch
+) -> None:
+    from zoneinfo import ZoneInfo
+
+    from music_history_cog import config
+
+    hour = dt.datetime.now(ZoneInfo(config.TIMEZONE)).hour
+    monkeypatch.setattr("music_history_cog.config.REMATCH_HOUR", (hour + 12) % 24)
+    name = _name(3, "MADjam")
+    _imported_earlier(google, name, in_api=api)
+    spotify.playlists["pl-old"] = {"id": "pl-old", "name": name, "uris": [LEAVE]}
+    spotify.catalog[("Miguel", "Adorn")] = ADORN
+
+    handler(_event())
+
+    assert spotify.playlists["pl-old"]["uris"] == [LEAVE]

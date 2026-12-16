@@ -84,6 +84,18 @@ sign-in link), never as Spotify's.
 
 ---
 
+## The daily re-match
+
+Spotify's catalog grows, so once a day, in the run whose local hour
+(`TIMEZONE`) is `REMATCH_HOUR` (default 4), sets played within
+`REMATCH_LOOKBACK_DAYS` (default 30) are searched on Spotify again, at most
+`REMATCH_MAX_PER_RUN` (default 5) a run. A set that now has tracks its
+playlist lacks has the playlist refilled, and if it is on SwingStation it is
+republished with `replace` (after a dry run), keeping its likes and plays.
+The radio playlist is not touched.
+
+---
+
 ## SwingStation
 
 With `SWINGSTATION_API_KEY` set (and Spotify's credentials, since
