@@ -67,6 +67,8 @@ from music_history_cog._pipeline_eval import post_run_finding, requested
 from music_history_cog.ingest_live_history import ingest_live_history
 from music_history_cog.process_new_files import process_new_csv_files_flow
 from music_history_cog.spotify_sync import SPOTIFY_CREDENTIAL_ENV, radio_playlist_id
+from music_history_cog.tidal_sync import REFRESH_TOKEN_ENV as TIDAL_REFRESH_TOKEN_ENV
+from music_history_cog.tidal_sync import radio_playlist_id as tidal_radio_playlist_id
 
 log = logger_mod.get_logger()
 
@@ -129,6 +131,15 @@ def effective_settings() -> dict[str, Any]:
         **config.effective_settings(),
         "SPOTIFY_RADIO_PLAYLIST_ID": radio_playlist_id(),
         **{name: os.getenv(name) for name in SPOTIFY_CREDENTIAL_ENV},
+        "TIDAL_RADIO_PLAYLIST_ID": tidal_radio_playlist_id(),
+        **{
+            name: os.getenv(name)
+            for name in (
+                "TIDAL_CLIENT_ID",
+                "TIDAL_CLIENT_SECRET",
+                TIDAL_REFRESH_TOKEN_ENV,
+            )
+        },
     }
 
 

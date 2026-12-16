@@ -63,6 +63,22 @@ its Spotify steps; see [SPOTIFY_SETUP.md](SPOTIFY_SETUP.md#when-the-token-has-ex
 
 ---
 
+## TIDAL
+
+`TIDAL_CLIENT_ID`, `TIDAL_CLIENT_SECRET` and the owner's
+`TIDAL_REFRESH_TOKEN` must all be set, or every TIDAL step is skipped (logged,
+not counted as a failure). The refresh token comes from signing in once at
+the API's `/v1/tidal/authorize`, which saves it to Doppler.
+
+`TIDAL_RADIO_PLAYLIST_ID` is the TIDAL radio playlist. Unset, new sets'
+tracks are not added to a radio playlist, with a warning; it is not a failure.
+
+TIDAL is independent of Spotify: its failures count as `tidal_failed`, and a
+refused token as `tidal_token_expired` (reported once per run, with the
+sign-in link), never as Spotify's.
+
+---
+
 ## Local-only flows
 
 The columns and column order of summary sheets (`ALLOWED_HEADERS`,

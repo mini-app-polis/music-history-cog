@@ -15,12 +15,14 @@ from harness import (
     FakeApi,
     FakeGoogle,
     FakeSpotify,
+    FakeTidal,
     LambdaContext,
     install_api,
     run_body,
     sqs_event,
     sqs_record,
 )
+from mini_app_polis.tidal import TidalTokenExpired, TidalTrack
 
 MODE = "process-new-files"
 
@@ -486,6 +488,94 @@ def test_a_rejected_playlist_snapshot_warns_without_failing_the_run(
     assert len(api.bodies("/v1/ingest")) == 1
     assert api.severities() == ["WARN"]
     assert "spotify_failed" in api.reports()[0]["description"]
+
+
+# ── TIDAL ────────────────────────────────────────────────────────────────
+
+
+def _tidal_track(track_id: str, title: str, seconds: float | None) -> TidalTrack:
+    return TidalTrack(
+        id=track_id, title=title, version=None, duration_seconds=seconds, isrc=None
+    )
+
+
+def test_tidal_gets_a_set_playlist_the_radio_tracks_and_a_snapshot(
+    google: FakeGoogle, api: FakeApi, tidal: FakeTidal, handler
+) -> None:
+    # The sheet says 4:02: the 5:30 extended mix is passed over for the
+    # match within three seconds. Adorn has no match within its length.
+    tidal.catalog["Bruno Mars Leave The Door Open"] = [
+        _tidal_track("ext", "Leave The Door Open (Extended)", 330.0),
+        _tidal_track("t1", "Leave The Door Open", 243.0),
+    ]
+    tidal.catalog["Miguel Adorn"] = [_tidal_track("long", "Adorn", 300.0)]
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+
+    result = handler(_event())
+
+    assert result == {"batchItemFailures": []}
+    set_playlist = tidal.find_playlist_by_name(SET_NAME)
+    assert set_playlist is not None
+    assert tidal.playlists[set_playlist.id]["tracks"] == ["t1"]
+    assert tidal.playlists["td-radio"]["tracks"] == ["t1"]
+    [snapshot] = api.bodies("/v1/tidal/playlists")
+    assert {p["name"] for p in snapshot["playlists"]} == {"WCS Radio", SET_NAME}
+    assert {p["owner_id"] for p in snapshot["playlists"]} == {"210011912"}
+    assert api.severities() == ["SUCCESS"]
+
+
+def test_a_tidal_failure_leaves_spotify_alone(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    tidal: FakeTidal,
+    handler,
+) -> None:
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    tidal.catalog["Bruno Mars Leave The Door Open"] = [
+        _tidal_track("t1", "Leave The Door Open", 242.0)
+    ]
+    tidal.fail("create_playlist", RuntimeError("TIDAL is down"))
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+
+    handler(_event())
+
+    set_playlist = spotify.find_playlist_by_name(SET_NAME)
+    assert set_playlist is not None and set_playlist["uris"] == ["spotify:track:1"]
+    assert len(api.bodies("/v1/spotify/playlists")) == 1
+    assert api.severities() == ["WARN"]
+    description = api.reports()[0]["description"]
+    assert "tidal_failed" in description
+    assert "spotify_failed" not in description
+
+
+def test_an_expired_tidal_token_is_reported_once_with_the_sign_in_link(
+    google: FakeGoogle, api: FakeApi, tidal: FakeTidal, handler
+) -> None:
+    tidal.catalog["Bruno Mars Leave The Door Open"] = [
+        _tidal_track("t1", "Leave The Door Open", 242.0)
+    ]
+    tidal.fail("find_playlist_by_name", TidalTokenExpired("refused"))
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+
+    handler(_event())
+
+    assert api.bodies("/v1/tidal/playlists") == []
+    assert api.severities() == ["WARN"]
+    description = api.reports()[0]["description"]
+    assert description.count("tidal_token_expired") == 1
+    assert "/v1/tidal/authorize" in description
+
+
+def test_without_tidal_settings_the_run_skips_tidal_quietly(
+    google: FakeGoogle, api: FakeApi, handler
+) -> None:
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+
+    handler(_event())
+
+    assert api.bodies("/v1/tidal/playlists") == []
+    assert api.severities() == ["SUCCESS"]
 
 
 # ── regressions: the deadline and the per-environment API URL ───────────

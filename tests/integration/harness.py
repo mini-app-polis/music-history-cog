@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import itertools
 import json
 import os
@@ -16,6 +17,7 @@ import httpx
 import respx
 from mini_app_polis.deadline import RunDeadlineReached, remaining_seconds
 from mini_app_polis.google.types import DriveFile
+from mini_app_polis.tidal import TidalPlaylist, TidalTrack
 
 API_BASE = "https://api.deejay.test"
 API_KEY = "music-history-cog-test-key"
@@ -415,6 +417,10 @@ def install_api(router: respx.MockRouter, api: FakeApi, base: str) -> None:
             "upserted": len(b.get("playlists", [])),
             "unchanged": 0,
         },
+        "/v1/tidal/playlists": lambda b: {
+            "upserted": len(b.get("playlists", [])),
+            "unchanged": 0,
+        },
         "/v1/notify": lambda _b: {
             "forwarded": True,
             "event": "notify",
@@ -500,6 +506,65 @@ class FakeSpotify:
         ]
         page = items[offset : offset + limit]
         return {"items": page, "next": "more" if offset + limit < len(items) else None}
+
+
+class FakeTidal:
+    """``TidalAPI`` as the flow uses it: search, playlists and the owner."""
+
+    def __init__(self) -> None:
+        #: (artist title query) -> what TIDAL's search answers.
+        self.catalog: dict[str, list[TidalTrack]] = {}
+        self.playlists: dict[str, dict] = {}
+        self.searches: list[str] = []
+        self._faults: dict[str, list[BaseException]] = {}
+
+    def fail(self, method: str, exc: BaseException, *, times: int = 1) -> None:
+        self._faults.setdefault(method, []).extend([exc] * times)
+
+    def _enter(self, method: str) -> None:
+        pending = self._faults.get(method)
+        if pending:
+            raise pending.pop(0)
+
+    def search_tracks(self, query: str) -> list[TidalTrack]:
+        self._enter("search_tracks")
+        self.searches.append(query)
+        return self.catalog.get(query, [])
+
+    def find_playlist_by_name(self, name: str) -> TidalPlaylist | None:
+        self._enter("find_playlist_by_name")
+        for p in self.playlists.values():
+            if p["name"] == name:
+                return TidalPlaylist(p["id"], p["name"])
+        return None
+
+    def create_playlist(self, name: str, description: str) -> str:  # noqa: ARG002
+        self._enter("create_playlist")
+        pid = f"td-{len(self.playlists) + 1}"
+        self.playlists[pid] = {"id": pid, "name": name, "tracks": []}
+        return pid
+
+    def clear_playlist(self, playlist_id: str) -> None:
+        self.playlists[playlist_id]["tracks"] = []
+
+    def add_tracks(self, playlist_id: str, track_ids: list[str]) -> None:
+        self._enter(f"add_tracks:{playlist_id}")
+        self.playlists[playlist_id]["tracks"].extend(track_ids)
+
+    def owned_playlists(self) -> list[TidalPlaylist]:
+        self._enter("owned_playlists")
+        return [
+            TidalPlaylist(
+                p["id"],
+                p["name"],
+                tracks_total=len(p["tracks"]),
+                last_modified_at=dt.datetime(2026, 12, 1, tzinfo=dt.UTC),
+            )
+            for p in self.playlists.values()
+        ]
+
+    def user_id(self) -> str:
+        return "210011912"
 
 
 # ── SQS ──────────────────────────────────────────────────────────────────

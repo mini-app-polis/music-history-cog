@@ -43,7 +43,7 @@ optional `request`.
 
 | Mode | Underlying flow | Script | Notes |
 |------|-----------------|--------|--------|
-| `process-new-files` | **process-new-csv-files** | `process_new_files.py` | New CSVs → Sheets → API ingest → archive; Spotify sync; then the repair pass over recent sets. |
+| `process-new-files` | **process-new-csv-files** | `process_new_files.py` | New CSVs → Sheets → API ingest → archive; Spotify and TIDAL sync; then the repair pass over recent sets. |
 | `ingest-live-history` | **ingest-live-history** | `ingest_live_history.py` | Most recent VirtualDJ `.m3u` from Drive → `POST /v1/live-plays` (not every history file). |
 
 ### Local-only (not served; PostgreSQL cutover helpers)
@@ -67,8 +67,9 @@ optional `request`.
 ## Outputs
 
 - **Google Sheets in year folders** — Each processed CSV becomes a Sheet under `DJ_SETS_FOLDER_ID`; originals go to each year’s `Archive` folder.
-- **API** — Sets go to `POST /v1/ingest`, live plays to `POST /v1/live-plays`, the Spotify playlist catalog to `POST /v1/spotify/playlists`, and one run report per production run to `POST /v1/notify`, under `repo="music-history-cog"`.
+- **API** — Sets go to `POST /v1/ingest`, live plays to `POST /v1/live-plays`, the Spotify and TIDAL playlist catalogs to `POST /v1/spotify/playlists` and `POST /v1/tidal/playlists`, and one run report per production run to `POST /v1/notify`, under `repo="music-history-cog"`.
 - **Spotify** — Each set's playlist, and new sets' tracks on the radio playlist.
+- **TIDAL** — The same on TIDAL, independently of Spotify.
 - **Master collection** (local flow) — `update_deejay_set_collection.py` rebuilds the master spreadsheet and JSON snapshot (`DEEJAY_SET_COLLECTION_JSON_PATH`).
 - **Summary sheets** (local flow) — `generate_summaries.py` builds “{Year} Summary” sheets using `deduplicate_summary.py`.
 
@@ -83,6 +84,7 @@ optional `request`.
 | **ingest_to_api.py** | Builds the `POST /v1/ingest` payload from a set sheet. |
 | **repair.py** | The repair pass: recent sets missing from the API or Spotify are repaired, a few per sweep. |
 | **spotify_sync.py** | Set and radio playlists, and the playlist snapshot sent to the API. |
+| **tidal_sync.py** | The same for TIDAL, with matching by title and length. |
 | **ingest_live_history.py** | Production live-play ingest from the latest `.m3u`. |
 | **update_deejay_set_collection.py** | Local-only collection + JSON rebuild. |
 | **generate_summaries.py** | Local-only summary generation. |
