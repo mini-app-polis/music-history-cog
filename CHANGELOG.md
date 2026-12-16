@@ -1,3 +1,16 @@
+# [1.4.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.3.0...v1.4.0) (2026-12-16)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.23.0 ([bd315fe](https://github.com/mini-app-polis/music-history-cog/commit/bd315fec47b8b51d2520aff46c8f2f0718c3ac84))
+* **deps:** bump miniapppolis-common-utils to 9.24.0 ([dd56403](https://github.com/mini-app-polis/music-history-cog/commit/dd56403463c453089e94366a849fd6c23ded46ba))
+
+
+### Features
+
+* publish sets to SwingStation, newest first, and backfill the history ([62c694d](https://github.com/mini-app-polis/music-history-cog/commit/62c694d2bd5119a4353f8e1019701ad1997df046))
+
 # [1.3.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.2.0...v1.3.0) (2026-12-16)
 
 
