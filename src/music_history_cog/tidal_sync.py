@@ -65,10 +65,13 @@ class TidalOutcome:
 
     @classmethod
     def success(cls) -> TidalOutcome:
+        """The outcome of a TIDAL step that did what it set out to."""
         return cls(True)
 
     @classmethod
     def failure(cls, exc: BaseException) -> TidalOutcome:
+        """The outcome of a TIDAL step that raised ``exc``: its reason, and
+        whether the refresh token has expired (which stops later steps)."""
         return cls(
             False,
             f"{type(exc).__name__}: {exc}",

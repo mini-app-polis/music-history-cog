@@ -786,8 +786,10 @@ def _sync_set_to_tidal(
     try:
         td = get_tidal_client()
         if td is None:
-            logger.error(
-                "❌ TIDAL client could not be initialized — skipping TIDAL sync for %s",
+            # get_tidal_client has logged why, as an error; this says what
+            # it costs.
+            logger.warning(
+                "TIDAL client could not be initialized — skipping TIDAL sync for %s",
                 label,
             )
             if stats is not None:
@@ -1446,8 +1448,8 @@ def _tidal_client_for_run(stats: CsvPipelineStats) -> TidalAPI | None:
         return None
     td = get_tidal_client()
     if td is None:
-        get_prefect_logger().error(
-            "❌ TIDAL client could not be initialized — "
+        get_prefect_logger().warning(
+            "TIDAL client could not be initialized — "
             "TIDAL playlists not repaired, snapshot not pushed"
         )
         stats.tidal_failed += 1
