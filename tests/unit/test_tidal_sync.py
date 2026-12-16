@@ -93,6 +93,7 @@ def test_a_new_set_feeds_the_radio_unless_told_not_to(monkeypatch) -> None:
     assert outcome.created and outcome.ok
     td.search_tracks.assert_called_once_with("A Song")
     assert td.add_tracks.call_args_list[-1].args == ("radio", ["t1"])
+    td.trim_playlist.assert_called_once_with("radio", ts.RADIO_LIMIT)
 
     td.reset_mock()
     td.search_tracks.return_value = [_track("t1", "Song", 200.0)]
@@ -115,7 +116,8 @@ def test_a_failed_radio_keeps_the_created_flag(monkeypatch) -> None:
     td.search_tracks.return_value = [_track("t1", "Song")]
     td.find_playlist_by_name.return_value = None
     td.create_playlist.return_value = "new"
-    td.add_tracks.side_effect = [None, TidalTokenExpired("refused")]
+    td.add_tracks.side_effect = [None, None]
+    td.trim_playlist.side_effect = TidalTokenExpired("refused")
 
     outcome = ts.sync_set_to_tidal(td, "Set", [{"artist": "A", "title": "Song"}])
 

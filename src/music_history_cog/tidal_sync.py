@@ -44,6 +44,9 @@ DEFAULT_PLAYLIST_DESCRIPTION = (
     "Set history: https://wcs.kaianolevine.com/sets/"
 )
 
+#: Tracks the TIDAL radio playlist keeps, the newest; as Spotify's radio.
+RADIO_LIMIT = 200
+
 #: Where the API starts the owner's TIDAL sign-in.
 SIGN_IN_PATH = "/v1/tidal/authorize"
 
@@ -192,7 +195,8 @@ def create_tidal_playlist_for_set(
 
 
 def update_tidal_radio_playlist(td: TidalAPI, track_ids: list[str]) -> TidalOutcome:
-    """Append a new set's tracks to the TIDAL radio playlist.
+    """Append a new set's tracks to the TIDAL radio playlist, then trim it
+    to its newest :data:`RADIO_LIMIT` tracks.
 
     Unset ``TIDAL_RADIO_PLAYLIST_ID`` skips the step with a warning rather
     than a failure: the radio playlist is optional until it has been made.
@@ -205,6 +209,7 @@ def update_tidal_radio_playlist(td: TidalAPI, track_ids: list[str]) -> TidalOutc
         return TidalOutcome.success()
     try:
         td.add_tracks(playlist_id, track_ids)
+        td.trim_playlist(playlist_id, RADIO_LIMIT)
     except Exception as e:
         log.error("Error updating TIDAL radio playlist: %s", e)
         return TidalOutcome.failure(e)
