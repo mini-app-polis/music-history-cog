@@ -26,6 +26,7 @@ from music_history_cog.ingest_to_api import (
     build_ingest_payload,
     read_tracks_from_sheet,
 )
+from music_history_cog.rematch import rematch_due, rematch_sets
 from music_history_cog.repair import repair_recent_sets, set_name
 from music_history_cog.spotify_sync import (
     get_spotify_client,
@@ -136,6 +137,11 @@ class CsvPipelineStats:
     swingstation_unmapped: list[tuple[str, str]] = field(default_factory=list)
     swingstation_pending: int = 0
     swingstation_daily_limit: bool = False
+    #: The daily re-match (rematch.py): sets whose playlist gained tracks,
+    #: sets republished to SwingStation, and failures ``(set, what)``.
+    rematch_refilled: list[str] = field(default_factory=list)
+    rematch_republished: list[str] = field(default_factory=list)
+    rematch_failures: list[tuple[str, str]] = field(default_factory=list)
     #: The SwingStation totals stored this run, when a reading was due.
     swingstation_totals: dict[str, float] | None = None
     #: The stats reading was due and could not be taken or stored.
@@ -145,6 +151,11 @@ class CsvPipelineStats:
     def swingstation_failed(self) -> int:
         """SwingStation publishes that failed: one per swingstation_failures."""
         return len(self.swingstation_failures)
+
+    @property
+    def rematch_failed(self) -> int:
+        """Re-match failures: one per rematch_failures."""
+        return len(self.rematch_failures)
 
     @property
     def swingstation_unmapped_venue(self) -> int:
@@ -182,6 +193,7 @@ def _real_issue(stats: CsvPipelineStats) -> bool:
         or stats.repair_failed > 0
         or stats.swingstation_failed > 0
         or stats.swingstation_stats_failed > 0
+        or stats.rematch_failed > 0
         or stats.swingstation_unmapped_venue > 0
         or stats.stopped_at_deadline
     )
@@ -232,6 +244,7 @@ _ISSUE_FIELDS: tuple[tuple[str, str | None], ...] = (
     ("repair_failed", "tried again next run"),
     ("swingstation_failed", "tried again next run"),
     ("swingstation_stats_failed", "tried again next run"),
+    ("rematch_failed", "tried again at the next day's re-match"),
     (
         "swingstation_unmapped_venue",
         "venue has no SwingStation event: add it to SWINGSTATION_NEW_EVENTS",
@@ -1237,6 +1250,10 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
     if shared_deadline_passed():
         stats.stopped_at_deadline = True
 
+    # The daily re-match, before SwingStation: a set it refills is
+    # republished there with replace.
+    _rematch(g, stats, sp)
+
     # SwingStation, after the repair pass so a rebuilt playlist is there to
     # publish, and only with a Spotify client: it publishes the playlist.
     _publish_to_swingstation(g, stats, sp)
@@ -1307,6 +1324,10 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         report.created("tidal playlist (repaired)", name)
     for name in stats.swingstation_published:
         report.created("swingstation set", name)
+    for name in stats.rematch_refilled:
+        report.created("spotify playlist (re-matched)", name)
+    for name in stats.rematch_republished:
+        report.created("swingstation set (republished)", name)
     if stats.swingstation_pending:
         report.count("swingstation_pending", stats.swingstation_pending)
     if stats.swingstation_daily_limit:
@@ -1324,6 +1345,10 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         if reason == "repair_failed":
             # Named, because "a repair failed" is no use without which.
             for name, what in stats.repair_failures:
+                report.issue(reason, name, detail=what)
+            continue
+        if reason == "rematch_failed":
+            for name, what in stats.rematch_failures:
                 report.issue(reason, name, detail=what)
             continue
         if reason == "swingstation_failed":
@@ -1345,6 +1370,25 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
             report.issue(reason, note if index == 0 else None)
 
     report.send(notable=saw_input)
+
+
+def _rematch(g: GoogleAPI, stats: CsvPipelineStats, sp: object | None) -> None:
+    """The day's re-match, in the run at REMATCH_HOUR. Never raises."""
+    if sp is None or not rematch_due():
+        return
+    if stats.stopped_at_deadline or shared_deadline_passed():
+        return
+    ss = None if missing_swingstation_key() else SwingStationAPI.from_env()
+    calendar = None
+    if ss is not None:
+        try:
+            calendar = CalendarFacade.from_env()
+        except Exception:  # noqa: BLE001 - start times fall back without it
+            calendar = None
+    result = rematch_sets(g, sp=sp, ss=ss, calendar=calendar)
+    stats.rematch_refilled = result.refilled
+    stats.rematch_republished = result.republished
+    stats.rematch_failures = result.failed
 
 
 def _publish_to_swingstation(

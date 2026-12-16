@@ -543,6 +543,9 @@ class FakeSpotify:
     def clear_playlist(self, playlist_id: str) -> None:
         self.playlists[playlist_id]["uris"] = []
 
+    def playlist_track_uris(self, playlist_id: str) -> list[str]:
+        return list(self.playlists[playlist_id]["uris"])
+
     def add_tracks_to_specific_playlist(
         self, playlist_id: str, uris: list[str]
     ) -> None:

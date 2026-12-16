@@ -49,6 +49,13 @@ SWINGSTATION_BACKFILL_FROM = dt.date.fromisoformat(
     os.getenv("SWINGSTATION_BACKFILL_FROM", "1990-01-01")
 )
 SWINGSTATION_MAX_PER_RUN = int(os.getenv("SWINGSTATION_MAX_PER_RUN", "2"))
+# The daily re-match (rematch.py): in the run whose local hour is
+# REMATCH_HOUR, sets played within REMATCH_LOOKBACK_DAYS are searched on
+# Spotify again, at most REMATCH_MAX_PER_RUN a run.
+REMATCH_HOUR = int(os.getenv("REMATCH_HOUR", "4"))
+REMATCH_LOOKBACK_DAYS = int(os.getenv("REMATCH_LOOKBACK_DAYS", "30"))
+REMATCH_MAX_PER_RUN = int(os.getenv("REMATCH_MAX_PER_RUN", "5"))
+
 # How often SwingStation's stats are read and stored (hours).
 SWINGSTATION_STATS_EVERY_HOURS = float(os.getenv("SWINGSTATION_STATS_EVERY_HOURS", "6"))
 
@@ -82,6 +89,9 @@ def effective_settings() -> dict[str, object]:
         "SWINGSTATION_BACKFILL_FROM": SWINGSTATION_BACKFILL_FROM.isoformat(),
         "SWINGSTATION_MAX_PER_RUN": SWINGSTATION_MAX_PER_RUN,
         "SWINGSTATION_STATS_EVERY_HOURS": SWINGSTATION_STATS_EVERY_HOURS,
+        "REMATCH_HOUR": REMATCH_HOUR,
+        "REMATCH_LOOKBACK_DAYS": REMATCH_LOOKBACK_DAYS,
+        "REMATCH_MAX_PER_RUN": REMATCH_MAX_PER_RUN,
     }
 
 

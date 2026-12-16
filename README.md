@@ -85,6 +85,7 @@ optional `request`.
 | **repair.py** | The repair pass: recent sets missing from the API or Spotify are repaired, a few per sweep. |
 | **spotify_sync.py** | Set and radio playlists, and the playlist snapshot sent to the API. |
 | **tidal_sync.py** | The same for TIDAL, with matching by title and length. |
+| **rematch.py** | The daily re-match: recent sets searched on Spotify again; playlists that gain tracks are refilled and republished to SwingStation. |
 | **swingstation_publish.py** | Publishes sets to SwingStation from their Spotify playlists, newest first, and backfills the history. |
 | **ingest_live_history.py** | Production live-play ingest from the latest `.m3u`. |
 | **update_deejay_set_collection.py** | Local-only collection + JSON rebuild. |
