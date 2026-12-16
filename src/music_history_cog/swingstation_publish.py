@@ -76,6 +76,7 @@ _SETS_PAGE = 200
 
 
 def spotify_url(playlist_id: str) -> str:
+    """The public Spotify link of a playlist, for a set's SwingStation page."""
     return f"https://open.spotify.com/playlist/{playlist_id}"
 
 
