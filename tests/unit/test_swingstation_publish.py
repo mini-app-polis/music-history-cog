@@ -1,0 +1,303 @@
+"""swingstation_publish: start times, events, and the publishing pass."""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from mini_app_polis.api.contract import SetListItem
+from mini_app_polis.google.calendar import CalendarEvent
+from mini_app_polis.swingstation import (
+    NewEvent,
+    PublishedSet,
+    SwingStationDailyLimit,
+    SwingStationEvent,
+    UploadResult,
+)
+
+from music_history_cog import swingstation_publish as sp_mod
+from music_history_cog.repair import SetSheet
+from music_history_cog.spotify_sync import DEFAULT_PLAYLIST_DESCRIPTION
+
+DAY = dt.date(2026, 12, 12)
+ZONE = sp_mod.ZoneInfo("America/Chicago")
+
+
+def _at(hour: int, minute: int = 0) -> dt.datetime:
+    return dt.datetime.combine(DAY, dt.time(hour, minute), ZONE)
+
+
+def _event(start: dt.datetime, end: dt.datetime, *, all_day: bool = False):
+    return CalendarEvent(id="e", summary="x", start=start, end=end, all_day=all_day)
+
+
+def _tracks(*times: str) -> list[dict]:
+    return [
+        {"play_order": i, "title": f"Song {i}", "artist": "A", "play_time": t}
+        for i, t in enumerate(times, start=1)
+    ]
+
+
+# ── start time ────────────────────────────────────────────────────────────
+
+
+def test_the_held_start_time_wins() -> None:
+    assert sp_mod.start_time(dt.time(19, 0), None, DAY, _tracks("20:31")) == dt.time(19)
+
+
+def test_the_overlapping_calendar_event_gives_the_start() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _event(_at(0), _at(23, 59), all_day=True),
+        _event(_at(14), _at(16)),  # no overlap
+        _event(_at(20), _at(23)),
+    ]
+    tracks = _tracks("20:31:00", "21:15:00", "22:40:00")
+
+    assert sp_mod.start_time(None, calendar, DAY, tracks) == dt.time(20, 0)
+
+
+def test_with_two_overlapping_events_the_bigger_overlap_wins() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _event(_at(18), _at(20, 45)),
+        _event(_at(20, 45), _at(23)),
+    ]
+    tracks = _tracks("20:30:00", "22:30:00")
+    assert sp_mod.start_time(None, calendar, DAY, tracks) == dt.time(20, 45)
+
+
+def test_no_event_falls_back_to_the_first_track_then_17() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = []
+    assert sp_mod.start_time(None, calendar, DAY, _tracks("20:31:42")) == dt.time(
+        20, 31
+    )
+    assert sp_mod.start_time(None, None, DAY, _tracks("")) == dt.time(17, 0)
+
+
+def test_a_calendar_that_fails_is_one_source_lost() -> None:
+    calendar = MagicMock()
+    calendar.list_events.side_effect = RuntimeError("down")
+    assert sp_mod.start_time(None, calendar, DAY, _tracks("21:00")) == dt.time(21)
+
+
+# ── event ─────────────────────────────────────────────────────────────────
+
+
+def test_the_venue_is_the_event(monkeypatch) -> None:
+    events = [SwingStationEvent("e1", "TC Rebels", "local event", "Saint Paul", "US")]
+    monkeypatch.setattr(
+        sp_mod.config,
+        "SWINGSTATION_NEW_EVENTS",
+        {"New Social": {"city": "Minneapolis"}},
+    )
+
+    assert sp_mod.event_for(" tc rebels", events) == ("e1", None)
+    assert sp_mod.event_for("New Social", events) == (
+        None,
+        NewEvent("New Social", "Minneapolis", "US", "local event"),
+    )
+    assert sp_mod.event_for("Nowhere", events) == (None, None)
+
+
+# ── the pass ──────────────────────────────────────────────────────────────
+
+
+def _sheet(day: int, venue: str = "TC Rebels") -> SetSheet:
+    date = dt.date(2026, 12, day)
+    return SetSheet(f"sheet-{day}", f"{date} {venue}", date, venue)
+
+
+def _held(sheet: SetSheet, **fields) -> SetListItem:
+    return SetListItem(
+        id=uuid.uuid4(),
+        set_date=sheet.set_date,
+        year=sheet.set_date.year,
+        venue=sheet.venue,
+        source_file=sheet.name,
+        **fields,
+    )
+
+
+@pytest.fixture
+def world(monkeypatch):
+    """Two sets owed (newest first), one already published."""
+    sheets = [_sheet(12), _sheet(5), _sheet(1)]
+    held = {
+        sheets[0].name: _held(sheets[0]),
+        sheets[1].name: _held(sheets[1], start_time=dt.time(19, 30)),
+        sheets[2].name: _held(sheets[2], swingstation_set_id="done"),
+    }
+    api = MagicMock()
+    monkeypatch.setattr(sp_mod, "api_client", lambda: api)
+    monkeypatch.setattr(sp_mod, "_held_sets", lambda: held)
+    monkeypatch.setattr(sp_mod, "recent_set_sheets", lambda *_a: sheets)
+    monkeypatch.setattr(sp_mod, "read_tracks_from_sheet", lambda *_a: _tracks("21:00"))
+    monkeypatch.setattr(sp_mod, "shared_deadline_passed", lambda: False)
+    spotify = MagicMock()
+    spotify.find_playlist_by_name.side_effect = lambda name: {
+        "id": f"pl-{name[:10]}",
+        "data": {"description": "old link"},
+    }
+    ss = MagicMock()
+    ss.events.return_value = [
+        SwingStationEvent("e1", "TC Rebels", "local event", "Saint Paul", "US")
+    ]
+    ss.publish_social.return_value = UploadResult(
+        event_id="e1", event_new=False, sets=[PublishedSet("s1", "https://ss/s1", 2)]
+    )
+    return SimpleNamespace(sheets=sheets, held=held, api=api, sp=spotify, ss=ss)
+
+
+def test_owed_sets_are_published_newest_first_and_recorded(world) -> None:
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+
+    assert result.published == [world.sheets[0].name, world.sheets[1].name]
+    dry_runs = [
+        c for c in world.ss.publish_social.call_args_list if c.kwargs.get("dry_run")
+    ]
+    assert len(dry_runs) == 2
+    first = world.ss.publish_social.call_args_list[1].args[0]
+    assert first.spotify_url == "https://open.spotify.com/playlist/pl-2026-12-12"
+    assert (first.event_id, first.start_time) == ("e1", dt.time(21))
+    second = world.ss.publish_social.call_args_list[3].args[0]
+    assert second.start_time == dt.time(19, 30)  # the held time wins
+    set_id, publishing = world.api.record_set_publishing.call_args_list[0].args
+    assert set_id == world.held[world.sheets[0].name].id
+    assert (publishing.swingstation_set_id, publishing.swingstation_url) == (
+        "s1",
+        "https://ss/s1",
+    )
+    world.sp.update_playlist_description.assert_called_with(
+        "pl-2026-12-05", DEFAULT_PLAYLIST_DESCRIPTION
+    )
+
+
+def test_the_cap_leaves_the_rest_pending(world, monkeypatch) -> None:
+    monkeypatch.setattr(sp_mod.config, "SWINGSTATION_MAX_PER_RUN", 1)
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+    assert (result.published, result.pending) == ([world.sheets[0].name], 1)
+
+
+def test_the_daily_limit_stops_the_pass(world) -> None:
+    world.ss.publish_social.side_effect = [
+        UploadResult(event_id="e1", event_new=False, sets=[]),
+        SwingStationDailyLimit(429, "daily_limit", "", {}),
+    ]
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+
+    assert result.daily_limit
+    assert (result.published, result.pending) == ([], 2)
+
+
+def test_an_unmapped_venue_is_skipped_and_named(world) -> None:
+    world.ss.events.return_value = []
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+    assert result.unmapped == [
+        (world.sheets[0].name, "TC Rebels"),
+        (world.sheets[1].name, "TC Rebels"),
+    ]
+    world.ss.publish_social.assert_not_called()
+
+
+def test_a_new_event_is_used_by_the_next_set_at_that_venue(world, monkeypatch) -> None:
+    world.ss.events.return_value = []
+    monkeypatch.setattr(
+        sp_mod.config, "SWINGSTATION_NEW_EVENTS", {"TC Rebels": {"city": "Saint Paul"}}
+    )
+    world.ss.publish_social.return_value = UploadResult(
+        event_id="new-e", event_new=True, sets=[PublishedSet("s1", "u", 1)]
+    )
+
+    sp_mod.publish_sets(SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None)
+
+    first = world.ss.publish_social.call_args_list[1].args[0]
+    second = world.ss.publish_social.call_args_list[3].args[0]
+    assert first.new_event is not None and first.event_id is None
+    assert (second.event_id, second.new_event) == ("new-e", None)
+
+
+def test_a_missing_playlist_is_rebuilt_without_the_radio(world, monkeypatch) -> None:
+    built: list[tuple] = []
+    found = iter(
+        [None, {"id": "rebuilt", "data": {"description": DEFAULT_PLAYLIST_DESCRIPTION}}]
+    )
+    world.sp.find_playlist_by_name.side_effect = lambda _n: next(found)
+    monkeypatch.setattr(sp_mod.config, "SWINGSTATION_MAX_PER_RUN", 1)
+    monkeypatch.setattr(
+        sp_mod,
+        "sync_set_to_spotify",
+        lambda _sp, name, _t, *, feed_radio: built.append((name, feed_radio)),
+    )
+
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+
+    assert built == [(world.sheets[0].name, False)]
+    assert result.published == [world.sheets[0].name]
+    world.sp.update_playlist_description.assert_not_called()
+
+
+def test_a_set_whose_playlist_cannot_be_made_fails_by_name(world, monkeypatch) -> None:
+    world.sp.find_playlist_by_name.side_effect = lambda _n: None
+    monkeypatch.setattr(sp_mod.config, "SWINGSTATION_MAX_PER_RUN", 1)
+    monkeypatch.setattr(sp_mod, "sync_set_to_spotify", lambda *_a, **_k: None)
+
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+
+    assert result.failed == [(world.sheets[0].name, "no Spotify playlist to publish")]
+
+
+def test_a_refused_upload_is_a_named_failure(world) -> None:
+    world.ss.publish_social.side_effect = RuntimeError("spotify_unreadable")
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+    assert [name for name, _ in result.failed] == [
+        world.sheets[0].name,
+        world.sheets[1].name,
+    ]
+    world.api.record_set_publishing.assert_not_called()
+
+
+def test_a_listing_failure_publishes_nothing(world) -> None:
+    world.ss.events.side_effect = RuntimeError("down")
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+    assert result.failed == [("swingstation", "listing: down")]
+
+
+def test_the_deadline_leaves_the_rest_pending(world, monkeypatch) -> None:
+    monkeypatch.setattr(sp_mod, "shared_deadline_passed", lambda: True)
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+    assert (result.published, result.pending) == ([], 2)
+
+
+def test_held_sets_pages_the_api(monkeypatch) -> None:
+    sheet = _sheet(1)
+    client = MagicMock()
+    client.list_sets.side_effect = [[_held(sheet)] * 200, [_held(_sheet(2))]]
+    monkeypatch.setattr(sp_mod, "api_client", lambda: client)
+
+    held = sp_mod._held_sets()
+
+    assert set(held) == {sheet.name, _sheet(2).name}
+    assert client.list_sets.call_args_list[1].kwargs == {"limit": 200, "offset": 200}

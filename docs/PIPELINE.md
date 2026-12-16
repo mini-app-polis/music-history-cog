@@ -88,7 +88,10 @@ trigger that arrives after its files were already handled finds nothing.
      6. **TIDAL:** the same, on TIDAL, independently: a track is matched by
         artist and title, and by the sheet's length (within three seconds)
         where it has one.
-3. **Repair pass** over recent sets (below).
+3. **Repair pass** over recent sets (below), then **SwingStation**: the
+   newest sets the API holds without a SwingStation link are published from
+   their Spotify playlist (dry run first), two a sweep, working back through
+   the whole history (`docs/CONFIGURATION.md`, SwingStation).
 4. **Spotify playlist snapshot** pushed to `POST /v1/spotify/playlists`, every
    sweep that has Spotify credentials, and the **TIDAL** one to
    `POST /v1/tidal/playlists`, every sweep that has TIDAL's.

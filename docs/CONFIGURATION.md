@@ -84,6 +84,27 @@ sign-in link), never as Spotify's.
 
 ---
 
+## SwingStation
+
+With `SWINGSTATION_API_KEY` set (and Spotify's credentials, since
+SwingStation publishes the Spotify playlist), every sweep publishes the
+newest sets the API holds without a SwingStation link: at most
+`SWINGSTATION_MAX_PER_RUN` (default 2) a run, back to
+`SWINGSTATION_BACKFILL_FROM` (default 1990-01-01, the whole history), until
+SwingStation's 10-uploads-a-day limit stops it for the day. Without the key,
+SwingStation is skipped (logged, not a failure).
+
+A set's venue is its SwingStation event, found by name. A venue SwingStation
+does not have yet needs an entry in `SWINGSTATION_NEW_EVENTS` (`config.py`):
+its city, and optionally country and type. Until it has one, its sets are
+skipped and named in the run report (`swingstation_unmapped_venue`).
+
+A set's start time is the one the API holds, else the start of the
+`GOOGLE_CALENDAR_ID` event its tracks' play times overlap, else its first
+track's play time, else 17:00.
+
+---
+
 ## Local-only flows
 
 The columns and column order of summary sheets (`ALLOWED_HEADERS`,

@@ -355,6 +355,8 @@ def sync_set_to_spotify(
     sp: SpotifyAPI,
     set_name: str,
     tracks: list[dict],
+    *,
+    feed_radio: bool = True,
 ) -> SyncOutcome:
     """Search Spotify for each track and publish the set's playlist.
 
@@ -363,7 +365,8 @@ def sync_set_to_spotify(
     existing one is refilled. So a set reaches the radio once, however many
     times it is synced. A radio update that fails after the set playlist
     was created is reported and not retried — the set playlist exists, and
-    nothing will create it again.
+    nothing will create it again. ``feed_radio`` False leaves the radio
+    alone: an old set's playlist rebuilt for publishing does not belong on it.
     """
     try:
         found_uris: list[str] = []
@@ -390,7 +393,7 @@ def sync_set_to_spotify(
         )
 
         per_set = create_spotify_playlist_for_file(sp, set_name, found_uris)
-        if not per_set.ok or not per_set.created:
+        if not per_set.ok or not per_set.created or not feed_radio:
             return per_set
 
         radio = update_spotify_radio_playlist(sp, radio_playlist_id(), found_uris)
