@@ -1,3 +1,10 @@
+# [1.2.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.1.0...v1.2.0) (2026-12-16)
+
+
+### Features
+
+* repair missing TIDAL playlists and backfill every set since 2026-01-01 ([23c7541](https://github.com/mini-app-polis/music-history-cog/commit/23c75410b57724b0001e1e1e03ece092fc33f2ca))
+
 # [1.1.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.0.1...v1.1.0) (2026-12-16)
 
 
