@@ -1,3 +1,16 @@
+# [1.1.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.0.1...v1.1.0) (2026-12-16)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.20.0 ([21f4dcc](https://github.com/mini-app-polis/music-history-cog/commit/21f4dcc68edf7684e299916a3c9562ffd9d8d963))
+* **deps:** bump miniapppolis-common-utils to 9.21.0 ([4dac5ce](https://github.com/mini-app-polis/music-history-cog/commit/4dac5ce45d514e60bdb05151076cd3a5c143fd00))
+
+
+### Features
+
+* publish each set to TIDAL alongside Spotify, with the radio playlist and the TIDAL playlist snapshot ([afece90](https://github.com/mini-app-polis/music-history-cog/commit/afece9002f416e35bdf0c44239ff27b89b66db0e))
+
 ## [1.0.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.0.0...v1.0.1) (2026-12-15)
 
 
