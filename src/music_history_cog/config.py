@@ -42,6 +42,21 @@ TIDAL_BACKFILL_FROM = dt.date.fromisoformat(
 )
 TIDAL_REPAIR_MAX_PER_RUN = int(os.getenv("TIDAL_REPAIR_MAX_PER_RUN", "3"))
 
+# SwingStation (swingstation_publish.py): sets played on or after
+# SWINGSTATION_BACKFILL_FROM are published, newest first, at most
+# SWINGSTATION_MAX_PER_RUN a run (SwingStation takes 10 uploads a day).
+SWINGSTATION_BACKFILL_FROM = dt.date.fromisoformat(
+    os.getenv("SWINGSTATION_BACKFILL_FROM", "1990-01-01")
+)
+SWINGSTATION_MAX_PER_RUN = int(os.getenv("SWINGSTATION_MAX_PER_RUN", "2"))
+
+# A set's venue is its SwingStation event. A venue SwingStation already has
+# is found by name; one it does not have is created from its entry here:
+# venue name (exactly as the set files spell it) -> city, and optionally
+# country (2-letter ISO, default US) and type ("local event" or "convention",
+# default "local event"). A venue in neither is skipped and reported.
+SWINGSTATION_NEW_EVENTS: dict[str, dict[str, str]] = {}
+
 # SPOTIPY_REDIRECT_URI and LOGGING_LEVEL are read by common-python-utils
 # (mini_app_polis.config, mini_app_polis.logger), not here.
 
@@ -62,6 +77,8 @@ def effective_settings() -> dict[str, object]:
         "REPAIR_MAX_PER_RUN": REPAIR_MAX_PER_RUN,
         "TIDAL_BACKFILL_FROM": TIDAL_BACKFILL_FROM.isoformat(),
         "TIDAL_REPAIR_MAX_PER_RUN": TIDAL_REPAIR_MAX_PER_RUN,
+        "SWINGSTATION_BACKFILL_FROM": SWINGSTATION_BACKFILL_FROM.isoformat(),
+        "SWINGSTATION_MAX_PER_RUN": SWINGSTATION_MAX_PER_RUN,
     }
 
 

@@ -1,0 +1,287 @@
+"""Publishing sets to SwingStation, newest first, and backfilling the history.
+
+One pass, at the end of every sweep: every set sheet whose set the API holds
+without a SwingStation link is owed a publish. The newest are published
+first, at most :data:`~music_history_cog.config.SWINGSTATION_MAX_PER_RUN` a
+run, until SwingStation's 10-a-day upload limit stops the pass for the day.
+So a set imported this run is published by the same pass that, over the days
+that follow, works back through the whole history.
+
+For each set:
+
+- **Playlist.** SwingStation reads only a public Spotify playlist. The set's
+  is found by name, or rebuilt from its sheet when it is missing (an old
+  set's rebuilt playlist does not feed the radio). Its description is set to
+  the current one, which still links the old site on early playlists.
+- **Event.** The set's venue is the event: SwingStation's event of that name
+  when it has one, else a new event from
+  :data:`~music_history_cog.config.SWINGSTATION_NEW_EVENTS` (venue to city and
+  country). A venue in neither is skipped and named in the run report until
+  it is added there.
+- **Start time.** The set's own start time the API holds, else the start of
+  the calendar event its tracks' play times overlap, else its first track's
+  play time, else 17:00.
+- **Publish.** A dry run first, then the upload; the playlist, start time and
+  SwingStation set are recorded with the set in the API.
+
+Every set goes up as a social. Nothing is stored here: the API's SwingStation
+link on a set is what says it is done.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Collection
+from dataclasses import dataclass, field
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from mini_app_polis import logger as logger_mod
+from mini_app_polis.api.contract import SetListItem, SetPublishing
+from mini_app_polis.google import GoogleAPI
+from mini_app_polis.music.catalog_key import build_ingest_tracks
+from mini_app_polis.swingstation import (
+    NewEvent,
+    SocialSet,
+    SwingStationAPI,
+    SwingStationDailyLimit,
+    SwingStationEvent,
+)
+
+import music_history_cog.config as config
+from music_history_cog._shared_deadline import shared_deadline_passed
+
+from .api_client import api_client
+from .ingest_to_api import read_tracks_from_sheet
+from .repair import SetSheet, recent_set_sheets
+from .spotify_sync import DEFAULT_PLAYLIST_DESCRIPTION, sync_set_to_spotify
+
+log = logger_mod.get_logger()
+
+#: When a set has no other start time.
+DEFAULT_START = dt.time(17, 0)
+
+#: Largest page GET /v1/sets serves.
+_SETS_PAGE = 200
+
+
+def spotify_url(playlist_id: str) -> str:
+    return f"https://open.spotify.com/playlist/{playlist_id}"
+
+
+@dataclass
+class PublishResult:
+    """What a publishing pass did, and what it still owes."""
+
+    #: Sets published this pass, by name.
+    published: list[str] = field(default_factory=list)
+    #: Sets skipped because their venue has no event: ``(set, venue)``.
+    unmapped: list[tuple[str, str]] = field(default_factory=list)
+    #: ``(set name, what failed)``, one per failure.
+    failed: list[tuple[str, str]] = field(default_factory=list)
+    #: Sets owed a publish that this pass left for a later one.
+    pending: int = 0
+    #: SwingStation's daily upload limit stopped the pass.
+    daily_limit: bool = False
+
+
+# ── Start time ────────────────────────────────────────────────────────────
+
+
+def play_times(tracks: list[dict]) -> list[dt.time]:
+    """The play times the sheet records, in play order."""
+    return [t.play_time for t in build_ingest_tracks(tracks) if t.play_time]
+
+
+def calendar_start(
+    calendar: Any, set_date: dt.date, times: list[dt.time]
+) -> dt.time | None:
+    """The start of the timed calendar event the set's play times overlap.
+
+    With several, the one that overlaps most. All-day events are ignored;
+    no overlapping event, or no play times, is no answer.
+    """
+    if calendar is None or not times:
+        return None
+    zone = ZoneInfo(config.TIMEZONE)
+    first = dt.datetime.combine(set_date, min(times), zone)
+    last = dt.datetime.combine(set_date, max(times), zone)
+    if last <= first:
+        last = first + dt.timedelta(minutes=1)
+    day_start = dt.datetime.combine(set_date, dt.time(0), zone)
+    best: tuple[float, dt.datetime] | None = None
+    for event in calendar.list_events(day_start, day_start + dt.timedelta(days=1)):
+        if event.all_day:
+            continue
+        overlap = (min(event.end, last) - max(event.start, first)).total_seconds()
+        if overlap > 0 and (best is None or overlap > best[0]):
+            best = (overlap, event.start)
+    return (
+        best[1].astimezone(zone).time().replace(second=0, microsecond=0)
+        if best
+        else None
+    )
+
+
+def start_time(
+    held: dt.time | None, calendar: Any, set_date: dt.date, tracks: list[dict]
+) -> dt.time:
+    """The most specific start time there is (module docstring)."""
+    if held is not None:
+        return held
+    times = play_times(tracks)
+    try:
+        from_calendar = calendar_start(calendar, set_date, times)
+    except Exception as exc:  # noqa: BLE001 - the calendar is one source of several
+        log.warning("swingstation: calendar not read for %s: %s", set_date, exc)
+        from_calendar = None
+    if from_calendar is not None:
+        return from_calendar
+    if times:
+        return times[0].replace(second=0, microsecond=0)
+    return DEFAULT_START
+
+
+# ── Event ─────────────────────────────────────────────────────────────────
+
+
+def event_for(
+    venue: str, events: list[SwingStationEvent]
+) -> tuple[str | None, NewEvent | None]:
+    """``(event_id, None)``, ``(None, new_event)``, or ``(None, None)`` when
+    the venue is in neither SwingStation nor the new-events map."""
+    wanted = venue.strip().casefold()
+    for event in events:
+        if event.name.strip().casefold() == wanted:
+            return event.id, None
+    place = config.SWINGSTATION_NEW_EVENTS.get(venue.strip())
+    if place is None:
+        return None, None
+    return None, NewEvent(
+        name=venue.strip(),
+        city=place["city"],
+        country=place.get("country", "US"),
+        type=place.get("type", "local event"),
+    )
+
+
+# ── The pass ──────────────────────────────────────────────────────────────
+
+
+def _held_sets() -> dict[str, SetListItem]:
+    """Every set the API holds, by source_file."""
+    client = api_client()
+    held: dict[str, SetListItem] = {}
+    offset = 0
+    while True:
+        page = client.list_sets(limit=_SETS_PAGE, offset=offset)
+        held.update({s.source_file: s for s in page if s.source_file})
+        if len(page) < _SETS_PAGE:
+            return held
+        offset += _SETS_PAGE
+
+
+def _playlist(sp: Any, sheet: SetSheet, tracks: list[dict]) -> str | None:
+    """The set's Spotify playlist id, rebuilt from the sheet when missing,
+    with its description brought up to date."""
+    existing = sp.find_playlist_by_name(sheet.name)
+    if existing is None:
+        sync_set_to_spotify(sp, sheet.name, tracks, feed_radio=False)
+        existing = sp.find_playlist_by_name(sheet.name)
+        if existing is None:
+            return None
+    playlist_id = str(existing["id"])
+    if (existing.get("data") or {}).get("description") != DEFAULT_PLAYLIST_DESCRIPTION:
+        sp.update_playlist_description(playlist_id, DEFAULT_PLAYLIST_DESCRIPTION)
+    return playlist_id
+
+
+def publish_sets(
+    g: GoogleAPI,
+    *,
+    sp: Any,
+    ss: SwingStationAPI,
+    calendar: Any | None,
+    skip: Collection[str] = (),
+) -> PublishResult:
+    """Publish the newest unpublished sets. Never raises for a set's failure:
+    it is reported and tried again next run."""
+    result = PublishResult()
+    try:
+        held = _held_sets()
+        sheets = [
+            s
+            for s in recent_set_sheets(g, config.SWINGSTATION_BACKFILL_FROM)
+            if s.name not in skip
+        ]
+        events = ss.events()
+    except Exception as exc:
+        log.error("swingstation: could not list what is owed: %s", exc)
+        result.failed.append(("swingstation", f"listing: {exc}"))
+        return result
+
+    owed = [
+        (sheet, held[sheet.name])
+        for sheet in sheets
+        if sheet.name in held and not held[sheet.name].swingstation_set_id
+    ]
+    cap = max(config.SWINGSTATION_MAX_PER_RUN, 0)
+    result.pending = max(len(owed) - cap, 0)
+
+    for index, (sheet, api_set) in enumerate(owed[:cap]):
+        left = len(owed[:cap]) - index
+        if shared_deadline_passed():
+            result.pending += left
+            break
+        event_id, new_event = event_for(sheet.venue, events)
+        if event_id is None and new_event is None:
+            result.unmapped.append((sheet.name, sheet.venue))
+            continue
+        try:
+            tracks = read_tracks_from_sheet(g, sheet.sheet_id)
+            playlist_id = _playlist(sp, sheet, tracks)
+            if playlist_id is None:
+                result.failed.append((sheet.name, "no Spotify playlist to publish"))
+                continue
+            starts = start_time(api_set.start_time, calendar, sheet.set_date, tracks)
+            social = SocialSet(
+                spotify_url=spotify_url(playlist_id),
+                date=sheet.set_date,
+                start_time=starts,
+                event_id=event_id,
+                new_event=new_event,
+            )
+            ss.publish_social(social, dry_run=True)
+            upload = ss.publish_social(social)
+            published = upload.sets[0] if upload.sets else None
+            api_client().record_set_publishing(
+                api_set.id,
+                SetPublishing(
+                    spotify_playlist_id=playlist_id,
+                    spotify_playlist_url=spotify_url(playlist_id),
+                    start_time=starts,
+                    swingstation_set_id=published.id if published else None,
+                    swingstation_url=published.url if published else None,
+                ),
+            )
+            if new_event is not None and upload.event_id:
+                # The event exists now: later sets at this venue use it.
+                events.append(
+                    SwingStationEvent(
+                        upload.event_id,
+                        new_event.name,
+                        new_event.type,
+                        new_event.city,
+                        new_event.country,
+                    )
+                )
+            result.published.append(sheet.name)
+        except SwingStationDailyLimit as exc:
+            log.warning("swingstation: daily upload limit reached: %s", exc)
+            result.daily_limit = True
+            result.pending += left
+            break
+        except Exception as exc:
+            log.error("swingstation: publishing %s failed: %s", sheet.name, exc)
+            result.failed.append((sheet.name, f"{type(exc).__name__}: {exc}"))
+    return result

@@ -7,6 +7,7 @@ import datetime as dt
 import itertools
 import json
 import os
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -17,6 +18,12 @@ import httpx
 import respx
 from mini_app_polis.deadline import RunDeadlineReached, remaining_seconds
 from mini_app_polis.google.types import DriveFile
+from mini_app_polis.swingstation import (
+    PublishedSet,
+    SocialSet,
+    SwingStationEvent,
+    UploadResult,
+)
 from mini_app_polis.tidal import TidalPlaylist, TidalTrack
 
 API_BASE = "https://api.deejay.test"
@@ -331,8 +338,51 @@ class FakeApi:
 
     def has_set(self, source_file: str, set_date: str, venue: str = "Venue") -> None:
         self.sets.append(
-            {"source_file": source_file, "set_date": set_date, "venue": venue}
+            {
+                "id": f"00000000-0000-4000-8000-{len(self.sets):012d}",
+                "source_file": source_file,
+                "set_date": set_date,
+                "venue": venue,
+            }
         )
+
+    def set_named(self, source_file: str) -> dict:
+        return next(s for s in self.sets if s["source_file"] == source_file)
+
+    def _publishing(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        set_id = request.url.path.split("/")[-2]
+        self.calls.setdefault("/v1/sets/publishing", []).append(body)
+        row = next(s for s in self.sets if s["id"] == set_id)
+        row.update(body)
+        return httpx.Response(
+            200,
+            json={
+                "data": self._set_item(row),
+                "meta": {"count": 1, "total": 1, "version": "test"},
+            },
+        )
+
+    @staticmethod
+    def _set_item(s: dict) -> dict:
+        return {
+            "id": s["id"],
+            "set_date": s["set_date"],
+            "year": int(s["set_date"][:4]),
+            "venue": s["venue"],
+            "source_file": s["source_file"],
+            "track_count": 1,
+            **{
+                k: s.get(k)
+                for k in (
+                    "spotify_playlist_id",
+                    "spotify_playlist_url",
+                    "start_time",
+                    "swingstation_set_id",
+                    "swingstation_url",
+                )
+            },
+        }
 
     def _list_sets(self, request: httpx.Request) -> httpx.Response:
         self.calls.setdefault("GET /v1/sets", []).append(dict(request.url.params))
@@ -348,17 +398,7 @@ class FakeApi:
         ]
         offset, limit = int(q.get("offset", 0)), int(q.get("limit", 50))
         page = rows[offset : offset + limit]
-        data = [
-            {
-                "id": f"00000000-0000-4000-8000-{i:012d}",
-                "set_date": s["set_date"],
-                "year": int(s["set_date"][:4]),
-                "venue": s["venue"],
-                "source_file": s["source_file"],
-                "track_count": 1,
-            }
-            for i, s in enumerate(page, start=offset)
-        ]
+        data = [self._set_item(s) for s in page]
         return httpx.Response(
             200,
             json={
@@ -431,6 +471,9 @@ def install_api(router: respx.MockRouter, api: FakeApi, base: str) -> None:
     for path, answer in routes.items():
         router.post(f"{base}{path}").mock(side_effect=api._handler(path, answer))
     router.get(f"{base}/v1/sets").mock(side_effect=api._list_sets)
+    router.post(url__regex=rf"{re.escape(base)}/v1/sets/[^/]+/publishing$").mock(
+        side_effect=api._publishing
+    )
 
 
 # ── Spotify ──────────────────────────────────────────────────────────────
@@ -485,6 +528,9 @@ class FakeSpotify:
 
     def trim_playlist_to_limit(self, *, playlist_id: str) -> None:
         self.trimmed.append(playlist_id)
+
+    def update_playlist_description(self, playlist_id: str, description: str) -> None:
+        self.playlists[playlist_id]["description"] = description
 
     def _page(self, *, limit: int, offset: int) -> dict:
         items = [
@@ -573,6 +619,44 @@ class FakeTidal:
 
     def user_id(self) -> str:
         return "210011912"
+
+
+class FakeSwingStation:
+    """``SwingStationAPI`` as the flow uses it: events and social uploads."""
+
+    def __init__(self) -> None:
+        self.events_listed: list[SwingStationEvent] = []
+        self.uploads: list[SocialSet] = []
+        self.dry_runs: list[SocialSet] = []
+        self.replaces = 0
+        self._faults: list[BaseException] = []
+
+    def fail(self, exc: BaseException) -> None:
+        self._faults.append(exc)
+
+    def events(self) -> list[SwingStationEvent]:
+        return list(self.events_listed)
+
+    def publish_social(
+        self, social: SocialSet, *, replace: bool = False, dry_run: bool = False
+    ) -> UploadResult:
+        if self._faults:
+            raise self._faults.pop(0)
+        self.replaces += replace
+        (self.dry_runs if dry_run else self.uploads).append(social)
+        number = len(self.uploads)
+        return UploadResult(
+            event_id=social.event_id or f"new-{number}",
+            event_new=social.new_event is not None,
+            sets=[]
+            if dry_run
+            else [
+                PublishedSet(
+                    f"ss-{number}", f"https://www.swingstation.app/s/ss-{number}", 2
+                )
+            ],
+            dry_run=dry_run,
+        )
 
 
 # ── SQS ──────────────────────────────────────────────────────────────────

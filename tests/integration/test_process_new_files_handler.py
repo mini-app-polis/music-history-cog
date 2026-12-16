@@ -15,6 +15,7 @@ from harness import (
     FakeApi,
     FakeGoogle,
     FakeSpotify,
+    FakeSwingStation,
     FakeTidal,
     LambdaContext,
     install_api,
@@ -576,6 +577,83 @@ def test_without_tidal_settings_the_run_skips_tidal_quietly(
     handler(_event())
 
     assert api.bodies("/v1/tidal/playlists") == []
+    assert api.severities() == ["SUCCESS"]
+
+
+# ── SwingStation ─────────────────────────────────────────────────────────
+
+
+def test_a_new_set_is_published_to_swingstation_and_recorded(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    swingstation: FakeSwingStation,
+    handler,
+) -> None:
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+
+    handler(_event())
+
+    [dry_run] = swingstation.dry_runs
+    [upload] = swingstation.uploads
+    assert upload == dry_run
+    playlist = spotify.find_playlist_by_name(SET_NAME)
+    assert playlist is not None
+    assert upload.spotify_url == f"https://open.spotify.com/playlist/{playlist['id']}"
+    assert (upload.event_id, upload.date.isoformat()) == ("ev-madjam", "2025-10-04")
+    assert upload.start_time.isoformat() == "17:00:00"  # no play times, no calendar
+    recorded = api.set_named(SET_NAME)
+    assert recorded["swingstation_set_id"] == "ss-1"
+    assert recorded["spotify_playlist_id"] == playlist["id"]
+    assert "swingstation set" in api.reports()[0]["description"]
+    assert api.severities() == ["SUCCESS"]
+
+
+def test_a_published_set_is_not_published_again(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    swingstation: FakeSwingStation,
+    handler,
+) -> None:
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    handler(_event())
+
+    handler(_event("msg-2"))
+
+    assert len(swingstation.uploads) == 1
+
+
+def test_a_venue_swingstation_lacks_is_skipped_and_named(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    swingstation: FakeSwingStation,
+    handler,
+) -> None:
+    swingstation.events_listed = []
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+
+    handler(_event())
+
+    assert swingstation.uploads == []
+    description = api.reports()[0]["description"]
+    assert "swingstation_unmapped_venue" in description
+    assert "SWINGSTATION_NEW_EVENTS" in description
+
+
+def test_without_the_key_swingstation_is_skipped_quietly(
+    google: FakeGoogle, api: FakeApi, spotify: FakeSpotify, handler
+) -> None:
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+
+    handler(_event())
+
+    assert api.bodies("/v1/sets/publishing") == []
     assert api.severities() == ["SUCCESS"]
 
 

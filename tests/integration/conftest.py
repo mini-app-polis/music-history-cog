@@ -39,6 +39,7 @@ from harness import (
     FakeGoogle,
     FakeSheets,
     FakeSpotify,
+    FakeSwingStation,
     FakeTidal,
     LambdaContext,
     install_api,
@@ -106,6 +107,26 @@ def spotify(monkeypatch: pytest.MonkeyPatch) -> FakeSpotify:
     fake = FakeSpotify()
     fake.playlists["pl-radio"] = {"id": "pl-radio", "name": "WCS Radio", "uris": []}
     monkeypatch.setattr(SpotifyAPI, "from_env", classmethod(lambda _cls: fake))
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def _no_swingstation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SWINGSTATION_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_CALENDAR_ID", raising=False)
+
+
+@pytest.fixture
+def swingstation(monkeypatch: pytest.MonkeyPatch) -> FakeSwingStation:
+    """SwingStation's key present, and a fake SwingStation behind it."""
+    from mini_app_polis.swingstation import SwingStationAPI, SwingStationEvent
+
+    monkeypatch.setenv("SWINGSTATION_API_KEY", "test-swingstation-key")
+    fake = FakeSwingStation()
+    fake.events_listed = [
+        SwingStationEvent("ev-madjam", "MADjam", "convention", "Reston", "US")
+    ]
+    monkeypatch.setattr(SwingStationAPI, "from_env", classmethod(lambda _cls: fake))
     return fake
 
 
