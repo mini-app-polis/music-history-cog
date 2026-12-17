@@ -1,3 +1,15 @@
+# [1.9.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.8.0...v1.9.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.26.0 ([4c567c8](https://github.com/mini-app-polis/music-history-cog/commit/4c567c856632bc3b2cafa87dc1dffa3194c060c1))
+
+
+### Features
+
+* look up a calendar location that is only a place name with the Places API ([bb4ba6f](https://github.com/mini-app-polis/music-history-cog/commit/bb4ba6f02b85d01162601b1aafd85474f1b25990))
+
 # [1.8.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.7.0...v1.8.0) (2026-12-17)
 
 
