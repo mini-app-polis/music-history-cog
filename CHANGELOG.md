@@ -1,3 +1,10 @@
+# [1.10.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.9.0...v1.10.0) (2026-12-17)
+
+
+### Features
+
+* add a one-time rename of the old 'History Set' Spotify playlists to their sets' names ([7a05ce1](https://github.com/mini-app-polis/music-history-cog/commit/7a05ce1a037c56648229ebdfb67ef2c7bbc1333c))
+
 # [1.9.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.8.0...v1.9.0) (2026-12-17)
 
 
