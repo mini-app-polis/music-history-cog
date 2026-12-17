@@ -60,13 +60,18 @@ REMATCH_MAX_PER_RUN = int(os.getenv("REMATCH_MAX_PER_RUN", "5"))
 SWINGSTATION_STATS_EVERY_HOURS = float(os.getenv("SWINGSTATION_STATS_EVERY_HOURS", "6"))
 
 # A set's venue is its SwingStation event. A venue SwingStation already has
-# is found by name; one it does not have is created from its entry here:
-# venue name (exactly as the set files spell it) -> city, and optionally
-# country (2-letter ISO, default US) and type ("local event" or "convention",
-# default "local event"). A venue in neither is skipped and reported.
+# is found by name; one it does not have is created from its entry here, else
+# from the location of the set's calendar event (swingstation_publish.py), so
+# this is only for a venue the calendar cannot place (outside the US, or with
+# no calendar event): venue name (exactly as the set files spell it) -> city,
+# and optionally country (2-letter ISO, default US) and type ("local event" or
+# "convention", default "local event"). A venue none of these place is
+# skipped and reported.
 SWINGSTATION_NEW_EVENTS: dict[str, dict[str, str]] = {
     "Swingle Bell Rock": {"city": "Morristown", "type": "convention"},
 }
+# At most this many such sets are skipped a run before the pass stops.
+SWINGSTATION_MAX_SKIPS_PER_RUN = int(os.getenv("SWINGSTATION_MAX_SKIPS_PER_RUN", "10"))
 
 # SPOTIPY_REDIRECT_URI and LOGGING_LEVEL are read by common-python-utils
 # (mini_app_polis.config, mini_app_polis.logger), not here.
@@ -90,6 +95,7 @@ def effective_settings() -> dict[str, object]:
         "TIDAL_REPAIR_MAX_PER_RUN": TIDAL_REPAIR_MAX_PER_RUN,
         "SWINGSTATION_BACKFILL_FROM": SWINGSTATION_BACKFILL_FROM.isoformat(),
         "SWINGSTATION_MAX_PER_RUN": SWINGSTATION_MAX_PER_RUN,
+        "SWINGSTATION_MAX_SKIPS_PER_RUN": SWINGSTATION_MAX_SKIPS_PER_RUN,
         "SWINGSTATION_STATS_EVERY_HOURS": SWINGSTATION_STATS_EVERY_HOURS,
         "REMATCH_HOUR": REMATCH_HOUR,
         "REMATCH_LOOKBACK_DAYS": REMATCH_LOOKBACK_DAYS,

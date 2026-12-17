@@ -107,9 +107,16 @@ SwingStation's 10-uploads-a-day limit stops it for the day. Without the key,
 SwingStation is skipped (logged, not a failure).
 
 A set's venue is its SwingStation event, found by name. A venue SwingStation
-does not have yet needs an entry in `SWINGSTATION_NEW_EVENTS` (`config.py`):
-its city, and optionally country and type. Until it has one, its sets are
-skipped and named in the run report (`swingstation_unmapped_venue`).
+does not have yet is created from the `GOOGLE_CALENDAR_ID` event the set falls
+in: the city in that event's location (a US address, as Google Calendar fills
+it in), from a timed event its play times overlap, else an all-day event on
+its date; an all-day event of more than one day makes it a convention, else a
+local event. A venue the calendar cannot place (outside the US, or no event
+with an address) needs an entry in `SWINGSTATION_NEW_EVENTS` (`config.py`):
+its city, and optionally country and type. Until then its sets are skipped
+and named in the run report (`swingstation_unmapped_venue`), without taking
+a publishing slot; at most `SWINGSTATION_MAX_SKIPS_PER_RUN` (default 10) are
+skipped a run.
 
 With the key, the DJ's SwingStation stats (totals, each set's numbers and
 the top songs) are also read and stored in the API every

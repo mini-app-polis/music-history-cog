@@ -104,6 +104,92 @@ def test_the_venue_is_the_event(monkeypatch) -> None:
     assert sp_mod.event_for("Nowhere", events) == (None, None)
 
 
+# ── the calendar's place ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("location", "city"),
+    [
+        (
+            "Hyatt Regency Morristown\n3 Speedwell Avenue\nMorristown, NJ, USA 08901",
+            "Morristown",
+        ),
+        (
+            "Los Angeles Marriott Burbank Airport\n2500 Hollywood Way\n"
+            "Burbank, California 91505 USA",
+            "Burbank",
+        ),
+        ("Hyatt Regency, 3 Speedwell Ave, Morristown, NJ 07960, USA", "Morristown"),
+        ("Saint Paul, MN", "Saint Paul"),
+        ("Hotel, 1 Main St, New York, New York 10001, USA", "New York"),
+        ("Hyatt Regency Dulles", None),
+        ("1 Front St, Toronto, ON, Canada", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_city_from_location(location, city) -> None:
+    assert sp_mod.city_from_location(location) == city
+
+
+MORRISTOWN = "Hyatt Regency Morristown\n3 Speedwell Avenue\nMorristown, NJ, USA 08901"
+
+
+def _all_day(first: int, last: int, location: str | None) -> CalendarEvent:
+    return CalendarEvent(
+        id="w",
+        summary="Staff - Weekend",
+        start=dt.date(2026, 12, first),
+        end=dt.date(2026, 12, last),
+        all_day=True,
+        location=location,
+    )
+
+
+def test_a_weekend_all_day_event_places_a_convention() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _all_day(11, 14, MORRISTOWN),
+        _event(_at(20), _at(23)),  # the set's own block, with no address
+    ]
+    assert sp_mod.calendar_place(calendar, DAY, [dt.time(21)]) == {
+        "city": "Morristown",
+        "country": "US",
+        "type": "convention",
+    }
+
+
+def test_a_timed_event_with_an_address_places_a_local_event() -> None:
+    calendar = MagicMock()
+    timed = CalendarEvent(
+        id="t",
+        summary="Deejaying",
+        start=_at(20),
+        end=_at(23),
+        all_day=False,
+        location="Cowboy Jack's, 1 Main St, Saint Paul, MN 55101, USA",
+    )
+    calendar.list_events.return_value = [_all_day(11, 14, MORRISTOWN), timed]
+    assert sp_mod.calendar_place(calendar, DAY, [dt.time(21)]) == {
+        "city": "Saint Paul",
+        "country": "US",
+        "type": "local event",
+    }
+
+
+def test_a_one_day_all_day_event_is_a_local_event() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_all_day(12, 13, MORRISTOWN)]
+    assert sp_mod.calendar_place(calendar, DAY, [])["type"] == "local event"
+
+
+def test_no_event_with_an_address_places_nothing() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_all_day(11, 14, "Hyatt Regency Dulles")]
+    assert sp_mod.calendar_place(calendar, DAY, [dt.time(21)]) is None
+    assert sp_mod.calendar_place(None, DAY, [dt.time(21)]) is None
+
+
 # ── the pass ──────────────────────────────────────────────────────────────
 
 
@@ -362,3 +448,44 @@ def test_pull_stats_stores_a_reading_only_when_due(monkeypatch) -> None:
     totals = sp_mod.pull_stats(ss)
     assert totals is not None and totals.plays == 3
     client.ingest_swingstation_stats.assert_called_once()
+
+
+def test_a_new_venue_is_placed_from_the_calendar(world) -> None:
+    world.ss.events.return_value = []
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_all_day(1, 14, MORRISTOWN)]
+
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=calendar
+    )
+
+    first = world.ss.publish_social.call_args_list[1].args[0]
+    assert first.new_event == NewEvent("TC Rebels", "Morristown", "US", "convention")
+    assert result.unmapped == []
+
+
+def test_an_unplaced_venue_does_not_take_a_slot(world, monkeypatch) -> None:
+    monkeypatch.setattr(sp_mod.config, "SWINGSTATION_MAX_PER_RUN", 1)
+    world.sheets[0] = _sheet(12, "Nowhere")
+    world.held[world.sheets[0].name] = _held(world.sheets[0])
+
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+
+    assert result.unmapped == [(world.sheets[0].name, "Nowhere")]
+    assert result.published == [world.sheets[1].name]
+    assert result.pending == 0
+
+
+def test_the_skips_a_run_are_limited(world, monkeypatch) -> None:
+    monkeypatch.setattr(sp_mod.config, "SWINGSTATION_MAX_SKIPS_PER_RUN", 1)
+    world.ss.events.return_value = []
+
+    result = sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
+    )
+
+    assert result.unmapped == [(world.sheets[0].name, "TC Rebels")]
+    assert result.pending == 1
+    world.ss.publish_social.assert_not_called()
