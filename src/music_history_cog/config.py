@@ -64,7 +64,9 @@ SWINGSTATION_STATS_EVERY_HOURS = float(os.getenv("SWINGSTATION_STATS_EVERY_HOURS
 # venue name (exactly as the set files spell it) -> city, and optionally
 # country (2-letter ISO, default US) and type ("local event" or "convention",
 # default "local event"). A venue in neither is skipped and reported.
-SWINGSTATION_NEW_EVENTS: dict[str, dict[str, str]] = {}
+SWINGSTATION_NEW_EVENTS: dict[str, dict[str, str]] = {
+    "Swingle Bell Rock": {"city": "Morristown", "type": "convention"},
+}
 
 # SPOTIPY_REDIRECT_URI and LOGGING_LEVEL are read by common-python-utils
 # (mini_app_polis.config, mini_app_polis.logger), not here.
