@@ -337,8 +337,15 @@ def test_a_missing_playlist_is_rebuilt_without_the_radio(world, monkeypatch) -> 
     world.sp.update_playlist_description.assert_not_called()
 
 
-def test_a_set_whose_playlist_cannot_be_made_fails_by_name(world, monkeypatch) -> None:
-    world.sp.find_playlist_by_name.side_effect = lambda _n: None
+def test_a_set_with_no_playlist_is_skipped_without_taking_a_slot(
+    world, monkeypatch
+) -> None:
+    # Spotify matches none of the newest set's tracks; the next one has one.
+    world.sp.find_playlist_by_name.side_effect = lambda name: (
+        None
+        if name == world.sheets[0].name
+        else {"id": "pl", "data": {"description": DEFAULT_PLAYLIST_DESCRIPTION}}
+    )
     monkeypatch.setattr(sp_mod.config, "SWINGSTATION_MAX_PER_RUN", 1)
     monkeypatch.setattr(sp_mod, "sync_set_to_spotify", lambda *_a, **_k: None)
 
@@ -346,7 +353,10 @@ def test_a_set_whose_playlist_cannot_be_made_fails_by_name(world, monkeypatch) -
         SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
     )
 
-    assert result.failed == [(world.sheets[0].name, "no Spotify playlist to publish")]
+    assert result.no_playlist == [world.sheets[0].name]
+    assert result.failed == []
+    assert result.published == [world.sheets[1].name]
+    assert result.pending == 0
 
 
 def test_a_refused_upload_is_a_named_failure(world) -> None:
