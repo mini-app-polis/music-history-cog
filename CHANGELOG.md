@@ -1,3 +1,17 @@
+# [1.7.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.6.1...v1.7.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ci:** run the release check without the coverage floor ([3461061](https://github.com/mini-app-polis/music-history-cog/commit/34610614e666f4eae3e25aeadcebbdc2079cc13e))
+* **deps:** bump miniapppolis-common-utils to 9.25.0 ([ca47b73](https://github.com/mini-app-polis/music-history-cog/commit/ca47b731602b72d71f682b34f67cc43b2cc9af44))
+* **deps:** bump miniapppolis-common-utils to 9.25.1 ([0a4d754](https://github.com/mini-app-polis/music-history-cog/commit/0a4d754f1e716f84e66321d542b445b86e6d81f7))
+
+
+### Features
+
+* **ci:** deploy to the development function and smoke-check it in a release check ([109b4df](https://github.com/mini-app-polis/music-history-cog/commit/109b4df084ab9ffa8d86a0aa083d3e2dc6086301))
+
 ## [1.6.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.6.0...v1.6.1) (2026-12-16)
 
 
