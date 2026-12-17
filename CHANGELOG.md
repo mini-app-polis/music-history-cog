@@ -1,3 +1,11 @@
+# [1.8.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.7.0...v1.8.0) (2026-12-17)
+
+
+### Features
+
+* create new SwingStation events from the calendar event's address, and skip unplaced venues without taking a slot ([af23f0f](https://github.com/mini-app-polis/music-history-cog/commit/af23f0f839a33bb7a8fa16d3fd5ee46d75c0c34b))
+* create Swingle Bell Rock on SwingStation as a convention in Morristown ([87e38da](https://github.com/mini-app-polis/music-history-cog/commit/87e38dae20c64222f605aef210b5be9763f76af1))
+
 # [1.7.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.6.1...v1.7.0) (2026-12-17)
 
 
