@@ -1420,7 +1420,16 @@ def _publish_to_swingstation(
         except Exception as exc:  # noqa: BLE001 - start times fall back without it
             get_prefect_logger().warning("Calendar not available: %s", exc)
             calendar = None
-        result = publish_sets(g, sp=sp, ss=ss, calendar=calendar)
+        try:
+            # Imported here: a commons release without it still runs, reading
+            # only the addresses calendar locations spell out.
+            from mini_app_polis.google.places import PlacesFacade
+
+            places = PlacesFacade.from_env()
+        except Exception as exc:  # noqa: BLE001 - only addresses are read without it
+            get_prefect_logger().warning("Places lookup not available: %s", exc)
+            places = None
+        result = publish_sets(g, sp=sp, ss=ss, calendar=calendar, places=places)
         stats.swingstation_published = result.published
         stats.swingstation_failures = result.failed
         stats.swingstation_unmapped = result.unmapped

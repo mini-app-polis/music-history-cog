@@ -62,8 +62,8 @@ SWINGSTATION_STATS_EVERY_HOURS = float(os.getenv("SWINGSTATION_STATS_EVERY_HOURS
 # A set's venue is its SwingStation event. A venue SwingStation already has
 # is found by name; one it does not have is created from its entry here, else
 # from the location of the set's calendar event (swingstation_publish.py), so
-# this is only for a venue the calendar cannot place (outside the US, or with
-# no calendar event): venue name (exactly as the set files spell it) -> city,
+# this is only for a venue the calendar cannot place (no calendar event with
+# a location, or one Google's Places API cannot find): venue name (exactly as the set files spell it) -> city,
 # and optionally country (2-letter ISO, default US) and type ("local event" or
 # "convention", default "local event"). A venue none of these place is
 # skipped and reported.
