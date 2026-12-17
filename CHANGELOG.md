@@ -1,3 +1,10 @@
+## [1.10.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.10.0...v1.10.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* skip a set Spotify cannot match without taking a SwingStation slot, and count it instead of failing ([def534c](https://github.com/mini-app-polis/music-history-cog/commit/def534cc3ac3f5f76488d5a6e9a2fc9b7326d195))
+
 # [1.10.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.9.0...v1.10.0) (2026-12-17)
 
 
