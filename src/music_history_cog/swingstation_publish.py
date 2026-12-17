@@ -16,8 +16,11 @@ For each set:
 - **Event.** The set's venue is the event: SwingStation's event of that name
   when it has one, else a new event from
   :data:`~music_history_cog.config.SWINGSTATION_NEW_EVENTS` (venue to city and
-  country). A venue in neither is skipped and named in the run report until
-  it is added there.
+  country), else a new event from the calendar: the city and country in the
+  location of the event the set falls in (a timed event its play times
+  overlap, else an all-day event on its date), a convention when that event
+  spans days. A venue none of these place is skipped and named in the run
+  report, and does not take one of the run's publishing slots.
 - **Start time.** The set's own start time the API holds, else the start of
   the calendar event its tracks' play times overlap, else its first track's
   play time, else 17:00.
@@ -35,6 +38,7 @@ link on a set is what says it is done.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
@@ -176,6 +180,138 @@ def event_for(
     )
 
 
+# US states and territories, by code and by name, as calendar locations
+# spell them: the part after the city. Only US places are read from a
+# location; elsewhere a venue needs its entry in SWINGSTATION_NEW_EVENTS.
+_US_STATES = {
+    "AL": "Alabama",
+    "AK": "Alaska",
+    "AZ": "Arizona",
+    "AR": "Arkansas",
+    "CA": "California",
+    "CO": "Colorado",
+    "CT": "Connecticut",
+    "DE": "Delaware",
+    "DC": "District of Columbia",
+    "FL": "Florida",
+    "GA": "Georgia",
+    "HI": "Hawaii",
+    "ID": "Idaho",
+    "IL": "Illinois",
+    "IN": "Indiana",
+    "IA": "Iowa",
+    "KS": "Kansas",
+    "KY": "Kentucky",
+    "LA": "Louisiana",
+    "ME": "Maine",
+    "MD": "Maryland",
+    "MA": "Massachusetts",
+    "MI": "Michigan",
+    "MN": "Minnesota",
+    "MS": "Mississippi",
+    "MO": "Missouri",
+    "MT": "Montana",
+    "NE": "Nebraska",
+    "NV": "Nevada",
+    "NH": "New Hampshire",
+    "NJ": "New Jersey",
+    "NM": "New Mexico",
+    "NY": "New York",
+    "NC": "North Carolina",
+    "ND": "North Dakota",
+    "OH": "Ohio",
+    "OK": "Oklahoma",
+    "OR": "Oregon",
+    "PA": "Pennsylvania",
+    "PR": "Puerto Rico",
+    "RI": "Rhode Island",
+    "SC": "South Carolina",
+    "SD": "South Dakota",
+    "TN": "Tennessee",
+    "TX": "Texas",
+    "UT": "Utah",
+    "VT": "Vermont",
+    "VA": "Virginia",
+    "WA": "Washington",
+    "WV": "West Virginia",
+    "WI": "Wisconsin",
+    "WY": "Wyoming",
+}
+_STATE_WORDS = {code.casefold() for code in _US_STATES} | {
+    name.casefold() for name in _US_STATES.values()
+}
+
+
+def _is_state(part: str) -> bool:
+    """Whether ``part`` opens with a US state ("NJ", "NJ 07960",
+    "California 91505 USA", "New York")."""
+    words = part.replace(".", "").split()
+    return any(
+        " ".join(words[:n]).casefold() in _STATE_WORDS for n in (3, 2, 1) if words
+    )
+
+
+def city_from_location(location: str | None) -> str | None:
+    """The US city in a calendar location, or None.
+
+    Locations are a venue, a street and "City, State ZIP", on lines or
+    separated by commas, as Google Calendar fills them in: the city is the
+    part just before the state.
+    """
+    if not location:
+        return None
+    parts = [p.strip() for p in re.split(r"[,\n]", location) if p.strip()]
+    for index in range(1, len(parts)):
+        city = parts[index - 1]
+        if _is_state(parts[index]) and not city[:1].isdigit():
+            return city
+    return None
+
+
+def calendar_place(
+    calendar: Any, set_date: dt.date, times: list[dt.time]
+) -> dict[str, str] | None:
+    """The city, country and type of the calendar event the set falls in,
+    for a venue SwingStation does not have, or None.
+
+    The event is a timed one the set's play times overlap, when it has a
+    location, else an all-day event on the set's date that has one: a
+    convention's whole weekend is usually one all-day event, and its
+    location is the hotel. An all-day event of more than one day is a
+    convention; anything else is a local event.
+    """
+    if calendar is None:
+        return None
+    zone = ZoneInfo(config.TIMEZONE)
+    day_start = dt.datetime.combine(set_date, dt.time(0), zone)
+    events = [
+        e
+        for e in calendar.list_events(day_start, day_start + dt.timedelta(days=1))
+        if city_from_location(e.location)
+    ]
+    if times:
+        first = dt.datetime.combine(set_date, min(times), zone)
+        last = max(dt.datetime.combine(set_date, max(times), zone), first)
+        timed = [
+            e for e in events if not e.all_day and e.start <= last and e.end >= first
+        ]
+        if timed:
+            return {
+                "city": str(city_from_location(timed[0].location)),
+                "country": "US",
+                "type": "local event",
+            }
+    for event in events:
+        if event.all_day:
+            days = (event.end - event.start).days
+            return {
+                "city": str(city_from_location(event.location)),
+                "country": "US",
+                "type": "convention" if days > 1 else "local event",
+            }
+    return None
+
+
 # ── The pass ──────────────────────────────────────────────────────────────
 
 
@@ -237,22 +373,42 @@ def publish_sets(
         if sheet.name in held and not held[sheet.name].swingstation_set_id
     ]
     cap = max(config.SWINGSTATION_MAX_PER_RUN, 0)
-    result.pending = max(len(owed) - cap, 0)
+    # A set whose venue cannot be placed is skipped without taking a slot,
+    # so it never holds up the sets after it; at most this many are
+    # skipped a run, so a long run of them costs a few calendar reads.
+    skips_left = max(config.SWINGSTATION_MAX_SKIPS_PER_RUN, 0)
+    attempts = 0
+    reached = 0
 
-    for index, (sheet, api_set) in enumerate(owed[:cap]):
-        left = len(owed[:cap]) - index
-        if shared_deadline_passed():
-            result.pending += left
+    for sheet, api_set in owed:
+        if attempts >= cap or shared_deadline_passed():
             break
         event_id, new_event = event_for(sheet.venue, events)
+        tracks: list[dict] | None = None
+        if event_id is None and new_event is None:
+            try:
+                tracks = read_tracks_from_sheet(g, sheet.sheet_id)
+                place = calendar_place(calendar, sheet.set_date, play_times(tracks))
+            except Exception as exc:  # noqa: BLE001 - reported as unmapped
+                log.warning("swingstation: no place for %s: %s", sheet.name, exc)
+                place = None
+            if place is not None:
+                new_event = NewEvent(name=sheet.venue.strip(), **place)
         if event_id is None and new_event is None:
             result.unmapped.append((sheet.name, sheet.venue))
+            reached += 1
+            skips_left -= 1
+            if skips_left <= 0:
+                break
             continue
+        attempts += 1
         try:
-            tracks = read_tracks_from_sheet(g, sheet.sheet_id)
+            if tracks is None:
+                tracks = read_tracks_from_sheet(g, sheet.sheet_id)
             playlist_id = _playlist(sp, sheet, tracks)
             if playlist_id is None:
                 result.failed.append((sheet.name, "no Spotify playlist to publish"))
+                reached += 1
                 continue
             starts = start_time(api_set.start_time, calendar, sheet.set_date, tracks)
             social = SocialSet(
@@ -290,11 +446,13 @@ def publish_sets(
         except SwingStationDailyLimit as exc:
             log.warning("swingstation: daily upload limit reached: %s", exc)
             result.daily_limit = True
-            result.pending += left
             break
         except Exception as exc:
             log.error("swingstation: publishing %s failed: %s", sheet.name, exc)
             result.failed.append((sheet.name, f"{type(exc).__name__}: {exc}"))
+        reached += 1
+
+    result.pending = len(owed) - reached
     return result
 
 

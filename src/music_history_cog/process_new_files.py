@@ -1362,7 +1362,10 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
                 report.issue(
                     reason,
                     name,
-                    detail=f"venue {venue}: add it to SWINGSTATION_NEW_EVENTS",
+                    detail=(
+                        f"venue {venue}: put its address on the calendar "
+                        "event, or add it to SWINGSTATION_NEW_EVENTS"
+                    ),
                 )
             continue
         for index in range(count):
