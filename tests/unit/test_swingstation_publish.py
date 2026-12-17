@@ -183,7 +183,7 @@ def test_a_one_day_all_day_event_is_a_local_event() -> None:
     assert sp_mod.calendar_place(calendar, DAY, [])["type"] == "local event"
 
 
-def test_no_event_with_an_address_places_nothing() -> None:
+def test_no_event_with_a_placeable_location_places_nothing() -> None:
     calendar = MagicMock()
     calendar.list_events.return_value = [_all_day(11, 14, "Hyatt Regency Dulles")]
     assert sp_mod.calendar_place(calendar, DAY, [dt.time(21)]) is None
@@ -489,3 +489,73 @@ def test_the_skips_a_run_are_limited(world, monkeypatch) -> None:
     assert result.unmapped == [(world.sheets[0].name, "TC Rebels")]
     assert result.pending == 1
     world.ss.publish_social.assert_not_called()
+
+
+class _Places:
+    """A Places lookup that answers from a table and counts its calls."""
+
+    def __init__(self, table: dict) -> None:
+        self.table = table
+        self.asked: list[str] = []
+
+    def address(self, query: str):
+        self.asked.append(query)
+        answer = self.table[query]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def test_a_place_name_is_looked_up_once_a_run() -> None:
+    from mini_app_polis.google.places import PlaceAddress
+
+    places = _Places({"Hyatt Regency Dulles": PlaceAddress("Herndon", "VA", "US")})
+    cache: dict = {}
+    for _ in range(2):
+        assert sp_mod.place_of(" Hyatt Regency Dulles", places, cache) == (
+            "Herndon",
+            "US",
+        )
+    assert places.asked == ["Hyatt Regency Dulles"]
+
+
+def test_an_address_is_read_without_a_lookup() -> None:
+    places = _Places({})
+    assert sp_mod.place_of(MORRISTOWN, places, {}) == ("Morristown", "US")
+    assert places.asked == []
+
+
+def test_a_failed_or_empty_lookup_is_no_place() -> None:
+    places = _Places({"Nowhere": None, "Down": RuntimeError("403")})
+    assert sp_mod.place_of("Nowhere", places, {}) is None
+    assert sp_mod.place_of("Down", places, {}) is None
+    assert sp_mod.place_of("Hyatt", None, {}) is None
+    assert sp_mod.place_of("  ", places, {}) is None
+
+
+def test_a_weekend_at_a_named_hotel_is_placed_by_lookup() -> None:
+    from mini_app_polis.google.places import PlaceAddress
+
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_all_day(11, 14, "Hyatt Regency Dulles")]
+    places = _Places({"Hyatt Regency Dulles": PlaceAddress("Herndon", "VA", "US")})
+    assert sp_mod.calendar_place(
+        calendar, DAY, [dt.time(21)], places=places, cache={}
+    ) == {"city": "Herndon", "country": "US", "type": "convention"}
+
+
+def test_a_lookup_outside_the_us_keeps_its_country(world) -> None:
+    from mini_app_polis.google.places import PlaceAddress
+
+    world.ss.events.return_value = []
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_all_day(1, 14, "Hilton London Heathrow")]
+    places = _Places({"Hilton London Heathrow": PlaceAddress("London", None, "GB")})
+
+    sp_mod.publish_sets(
+        SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=calendar, places=places
+    )
+
+    first = world.ss.publish_social.call_args_list[1].args[0]
+    assert first.new_event == NewEvent("TC Rebels", "London", "GB", "convention")
+    assert places.asked == ["Hilton London Heathrow"]  # once for both sets

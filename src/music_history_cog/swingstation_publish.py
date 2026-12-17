@@ -16,8 +16,9 @@ For each set:
 - **Event.** The set's venue is the event: SwingStation's event of that name
   when it has one, else a new event from
   :data:`~music_history_cog.config.SWINGSTATION_NEW_EVENTS` (venue to city and
-  country), else a new event from the calendar: the city and country in the
-  location of the event the set falls in (a timed event its play times
+  country), else a new event from the calendar: the city and country of the
+  location of the event the set falls in (read from the address, or looked
+  up by the place's name with Google's Places API) (a timed event its play times
   overlap, else an all-day event on its date), a convention when that event
   spans days. A venue none of these place is skipped and named in the run
   report, and does not take one of the run's publishing slots.
@@ -181,8 +182,8 @@ def event_for(
 
 
 # US states and territories, by code and by name, as calendar locations
-# spell them: the part after the city. Only US places are read from a
-# location; elsewhere a venue needs its entry in SWINGSTATION_NEW_EVENTS.
+# spell them: the part after the city. A US address is read from a location
+# as it is; any other location is looked up by name (place_of).
 _US_STATES = {
     "AL": "Alabama",
     "AK": "Alaska",
@@ -268,17 +269,56 @@ def city_from_location(location: str | None) -> str | None:
     return None
 
 
+def place_of(
+    location: str | None,
+    places: Any | None,
+    cache: dict[str, tuple[str, str] | None] | None = None,
+) -> tuple[str, str] | None:
+    """``(city, country)`` for a calendar location, or None.
+
+    A US address in the location is read as it is. Otherwise the location
+    is looked up with ``places`` (a :class:`~mini_app_polis.google.PlacesFacade`):
+    Google Calendar keeps only the name of a place picked from Maps, so the
+    location is often just "Hyatt Regency Dulles". Lookups are kept in
+    ``cache``, one per location a run, and a failed one is no place.
+    """
+    if not location or not location.strip():
+        return None
+    city = city_from_location(location)
+    if city:
+        return city, "US"
+    if places is None:
+        return None
+    key = location.strip()
+    if cache is not None and key in cache:
+        return cache[key]
+    try:
+        found = places.address(key)
+    except Exception as exc:  # noqa: BLE001 - the venue is reported as unmapped
+        log.warning("swingstation: looking up %r failed: %s", key, exc)
+        found = None
+    place = (found.city, found.country) if found is not None else None
+    if cache is not None:
+        cache[key] = place
+    return place
+
+
 def calendar_place(
-    calendar: Any, set_date: dt.date, times: list[dt.time]
+    calendar: Any,
+    set_date: dt.date,
+    times: list[dt.time],
+    *,
+    places: Any | None = None,
+    cache: dict[str, tuple[str, str] | None] | None = None,
 ) -> dict[str, str] | None:
     """The city, country and type of the calendar event the set falls in,
     for a venue SwingStation does not have, or None.
 
-    The event is a timed one the set's play times overlap, when it has a
-    location, else an all-day event on the set's date that has one: a
-    convention's whole weekend is usually one all-day event, and its
-    location is the hotel. An all-day event of more than one day is a
-    convention; anything else is a local event.
+    The event is a timed one the set's play times overlap, when its location
+    can be placed (:func:`place_of`), else an all-day event on the set's date
+    whose location can: a convention's whole weekend is usually one all-day
+    event, and its location is the hotel. An all-day event of more than one
+    day is a convention; anything else is a local event.
     """
     if calendar is None:
         return None
@@ -287,26 +327,26 @@ def calendar_place(
     events = [
         e
         for e in calendar.list_events(day_start, day_start + dt.timedelta(days=1))
-        if city_from_location(e.location)
+        if e.location and e.location.strip()
     ]
     if times:
         first = dt.datetime.combine(set_date, min(times), zone)
         last = max(dt.datetime.combine(set_date, max(times), zone), first)
-        timed = [
-            e for e in events if not e.all_day and e.start <= last and e.end >= first
-        ]
-        if timed:
-            return {
-                "city": str(city_from_location(timed[0].location)),
-                "country": "US",
-                "type": "local event",
-            }
+        for event in events:
+            if event.all_day or event.start > last or event.end < first:
+                continue
+            found = place_of(event.location, places, cache)
+            if found is not None:
+                return {"city": found[0], "country": found[1], "type": "local event"}
     for event in events:
-        if event.all_day:
+        if not event.all_day:
+            continue
+        found = place_of(event.location, places, cache)
+        if found is not None:
             days = (event.end - event.start).days
             return {
-                "city": str(city_from_location(event.location)),
-                "country": "US",
+                "city": found[0],
+                "country": found[1],
                 "type": "convention" if days > 1 else "local event",
             }
     return None
@@ -349,10 +389,12 @@ def publish_sets(
     sp: Any,
     ss: SwingStationAPI,
     calendar: Any | None,
+    places: Any | None = None,
     skip: Collection[str] = (),
 ) -> PublishResult:
     """Publish the newest unpublished sets. Never raises for a set's failure:
-    it is reported and tried again next run."""
+    it is reported and tried again next run. ``places`` looks up a calendar
+    location that is only a place's name (:func:`place_of`)."""
     result = PublishResult()
     try:
         held = _held_sets()
@@ -379,6 +421,7 @@ def publish_sets(
     skips_left = max(config.SWINGSTATION_MAX_SKIPS_PER_RUN, 0)
     attempts = 0
     reached = 0
+    looked_up: dict[str, tuple[str, str] | None] = {}
 
     for sheet, api_set in owed:
         if attempts >= cap or shared_deadline_passed():
@@ -388,7 +431,13 @@ def publish_sets(
         if event_id is None and new_event is None:
             try:
                 tracks = read_tracks_from_sheet(g, sheet.sheet_id)
-                place = calendar_place(calendar, sheet.set_date, play_times(tracks))
+                place = calendar_place(
+                    calendar,
+                    sheet.set_date,
+                    play_times(tracks),
+                    places=places,
+                    cache=looked_up,
+                )
             except Exception as exc:  # noqa: BLE001 - reported as unmapped
                 log.warning("swingstation: no place for %s: %s", sheet.name, exc)
                 place = None
