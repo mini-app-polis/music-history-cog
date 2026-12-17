@@ -21,7 +21,9 @@ For each set:
   up by the place's name with Google's Places API) (a timed event its play times
   overlap, else an all-day event on its date), a convention when that event
   spans days. A venue none of these place is skipped and named in the run
-  report, and does not take one of the run's publishing slots.
+  report, and does not take one of the run's publishing slots; so is a set
+  none of whose tracks Spotify can match, since there is no playlist to
+  publish.
 - **Start time.** The set's own start time the API holds, else the start of
   the calendar event its tracks' play times overlap, else its first track's
   play time, else 17:00.
@@ -93,6 +95,9 @@ class PublishResult:
     published: list[str] = field(default_factory=list)
     #: Sets skipped because their venue has no event: ``(set, venue)``.
     unmapped: list[tuple[str, str]] = field(default_factory=list)
+    #: Sets skipped because Spotify has no playlist for them and none could
+    #: be made (no track matched): they cannot be published.
+    no_playlist: list[str] = field(default_factory=list)
     #: ``(set name, what failed)``, one per failure.
     failed: list[tuple[str, str]] = field(default_factory=list)
     #: Sets owed a publish that this pass left for a later one.
@@ -456,8 +461,15 @@ def publish_sets(
                 tracks = read_tracks_from_sheet(g, sheet.sheet_id)
             playlist_id = _playlist(sp, sheet, tracks)
             if playlist_id is None:
-                result.failed.append((sheet.name, "no Spotify playlist to publish"))
+                # Nothing on Spotify matches its tracks (a routines set of
+                # dancers' names, say): it can never be published, so it is
+                # skipped like an unplaced venue and does not take a slot.
+                result.no_playlist.append(sheet.name)
                 reached += 1
+                attempts -= 1
+                skips_left -= 1
+                if skips_left <= 0:
+                    break
                 continue
             starts = start_time(api_set.start_time, calendar, sheet.set_date, tracks)
             social = SocialSet(

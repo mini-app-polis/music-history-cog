@@ -135,6 +135,8 @@ class CsvPipelineStats:
     swingstation_published: list[str] = field(default_factory=list)
     swingstation_failures: list[tuple[str, str]] = field(default_factory=list)
     swingstation_unmapped: list[tuple[str, str]] = field(default_factory=list)
+    #: Sets SwingStation cannot take: Spotify matched none of their tracks.
+    swingstation_no_playlist: list[str] = field(default_factory=list)
     swingstation_pending: int = 0
     swingstation_daily_limit: bool = False
     #: The daily re-match (rematch.py): sets whose playlist gained tracks,
@@ -333,6 +335,7 @@ def _common_eval(stats: CsvPipelineStats) -> dict:
         "swingstation_published": len(stats.swingstation_published),
         "swingstation_failed": stats.swingstation_failed,
         "swingstation_pending": stats.swingstation_pending,
+        "swingstation_no_playlist": len(stats.swingstation_no_playlist),
         "stopped_at_deadline": stats.stopped_at_deadline,
     }
 
@@ -1332,6 +1335,10 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         report.created("swingstation set (republished)", name)
     if stats.swingstation_pending:
         report.count("swingstation_pending", stats.swingstation_pending)
+    if stats.swingstation_no_playlist:
+        # A count, not an issue: such a set can never be published, so it
+        # is no one's to fix, and naming it every run would be noise.
+        report.count("swingstation_no_playlist", len(stats.swingstation_no_playlist))
     if stats.swingstation_daily_limit:
         report.note("swingstation_daily_limit")
     for key, value in (stats.swingstation_totals or {}).items():
@@ -1433,6 +1440,7 @@ def _publish_to_swingstation(
         stats.swingstation_published = result.published
         stats.swingstation_failures = result.failed
         stats.swingstation_unmapped = result.unmapped
+        stats.swingstation_no_playlist = result.no_playlist
         stats.swingstation_pending = result.pending
         stats.swingstation_daily_limit = result.daily_limit
 

@@ -118,8 +118,10 @@ local event. A venue the calendar cannot place (no event with a location,
 or one Places cannot find) needs an entry in `SWINGSTATION_NEW_EVENTS` (`config.py`):
 its city, and optionally country and type. Until then its sets are skipped
 and named in the run report (`swingstation_unmapped_venue`), without taking
-a publishing slot; at most `SWINGSTATION_MAX_SKIPS_PER_RUN` (default 10) are
-skipped a run.
+a publishing slot. A set none of whose tracks Spotify can match (a routines
+set of dancers' names, say) has no playlist to publish; it is skipped the same
+way and counted (`swingstation_no_playlist`). At most
+`SWINGSTATION_MAX_SKIPS_PER_RUN` (default 10) sets are skipped a run.
 
 With the key, the DJ's SwingStation stats (totals, each set's numbers and
 the top songs) are also read and stored in the API every
