@@ -1,3 +1,10 @@
+# [1.12.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.11.0...v1.12.0) (2026-12-18)
+
+
+### Features
+
+* **tidal:** add seed_tidal_radio to fill the TIDAL radio from the newest set playlists ([970480e](https://github.com/mini-app-polis/music-history-cog/commit/970480efc571c546e82ed3892d2185f19be8a4e8))
+
 # [1.11.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.10.1...v1.11.0) (2026-12-18)
 
 
