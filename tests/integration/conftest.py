@@ -122,6 +122,12 @@ def swingstation(monkeypatch: pytest.MonkeyPatch) -> FakeSwingStation:
     from mini_app_polis.swingstation import SwingStationAPI, SwingStationEvent
 
     monkeypatch.setenv("SWINGSTATION_API_KEY", "test-swingstation-key")
+    # The fixtures' sets are from 2025, before the default backfill start.
+    import datetime as dt
+
+    monkeypatch.setattr(
+        "music_history_cog.config.SWINGSTATION_BACKFILL_FROM", dt.date(2025, 1, 1)
+    )
     fake = FakeSwingStation()
     fake.events_listed = [
         SwingStationEvent("ev-madjam", "MADjam", "convention", "Reston", "US")

@@ -836,3 +836,24 @@ def test_a_refusal_on_the_last_file_is_not_reported_as_a_finished_sweep(
     assert result == {"batchItemFailures": [{"itemIdentifier": "msg-late"}]}
     assert drive.names_in(SOURCE_FOLDER) == ["2025-10-04 notes.txt"]
     assert api.severities() == ["WARN"]  # a deadline stop is planned, not a crash
+
+
+def test_a_set_before_the_swingstation_backfill_is_not_published(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    swingstation: FakeSwingStation,
+    handler,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import datetime as dt
+
+    monkeypatch.setattr(
+        "music_history_cog.config.SWINGSTATION_BACKFILL_FROM", dt.date(2026, 1, 1)
+    )
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+
+    handler(_event())
+
+    assert swingstation.uploads == []

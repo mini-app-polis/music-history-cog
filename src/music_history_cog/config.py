@@ -34,19 +34,29 @@ TIMEZONE = os.getenv("TIMEZONE", "America/Chicago")
 REPAIR_LOOKBACK_DAYS = int(os.getenv("REPAIR_LOOKBACK_DAYS", "183"))
 REPAIR_MAX_PER_RUN = int(os.getenv("REPAIR_MAX_PER_RUN", "3"))
 
-# TIDAL's repair pass doubles as its backfill: every set played on or after
-# TIDAL_BACKFILL_FROM gets a TIDAL playlist, at most TIDAL_REPAIR_MAX_PER_RUN
-# per run, a cap of its own so the backfill never starves Spotify's repairs.
-TIDAL_BACKFILL_FROM = dt.date.fromisoformat(
-    os.getenv("TIDAL_BACKFILL_FROM", "2026-01-01")
+# The repair pass doubles as the playlists' backfill: every set played on or
+# after SPOTIFY_BACKFILL_FROM gets a Spotify playlist, and every one on or
+# after TIDAL_BACKFILL_FROM a TIDAL one, past REPAIR_LOOKBACK_DAYS (which
+# bounds only the API ingest check). Both default to the whole history. A
+# backfilled playlist never feeds a radio playlist. TIDAL's jobs have a cap of
+# their own, TIDAL_REPAIR_MAX_PER_RUN, so its backfill never starves Spotify's.
+SPOTIFY_BACKFILL_FROM = dt.date.fromisoformat(
+    os.getenv("SPOTIFY_BACKFILL_FROM", "1990-01-01")
 )
+TIDAL_BACKFILL_FROM = dt.date.fromisoformat(
+    os.getenv("TIDAL_BACKFILL_FROM", "1990-01-01")
+)
+# A set none of whose tracks Spotify (or TIDAL) can match gets no playlist,
+# so it stays owed: it is skipped without taking a repair slot, at most this
+# many a run for each service, so a run of them never stalls the backfill.
+REPAIR_MAX_SKIPS_PER_RUN = int(os.getenv("REPAIR_MAX_SKIPS_PER_RUN", "5"))
 TIDAL_REPAIR_MAX_PER_RUN = int(os.getenv("TIDAL_REPAIR_MAX_PER_RUN", "3"))
 
 # SwingStation (swingstation_publish.py): sets played on or after
 # SWINGSTATION_BACKFILL_FROM are published, newest first, at most
 # SWINGSTATION_MAX_PER_RUN a run (SwingStation takes 10 uploads a day).
 SWINGSTATION_BACKFILL_FROM = dt.date.fromisoformat(
-    os.getenv("SWINGSTATION_BACKFILL_FROM", "1990-01-01")
+    os.getenv("SWINGSTATION_BACKFILL_FROM", "2026-01-01")
 )
 SWINGSTATION_MAX_PER_RUN = int(os.getenv("SWINGSTATION_MAX_PER_RUN", "2"))
 # The daily re-match (rematch.py): in the run whose local hour is
@@ -91,7 +101,9 @@ def effective_settings() -> dict[str, object]:
         "TIMEZONE": TIMEZONE,
         "REPAIR_LOOKBACK_DAYS": REPAIR_LOOKBACK_DAYS,
         "REPAIR_MAX_PER_RUN": REPAIR_MAX_PER_RUN,
+        "SPOTIFY_BACKFILL_FROM": SPOTIFY_BACKFILL_FROM.isoformat(),
         "TIDAL_BACKFILL_FROM": TIDAL_BACKFILL_FROM.isoformat(),
+        "REPAIR_MAX_SKIPS_PER_RUN": REPAIR_MAX_SKIPS_PER_RUN,
         "TIDAL_REPAIR_MAX_PER_RUN": TIDAL_REPAIR_MAX_PER_RUN,
         "SWINGSTATION_BACKFILL_FROM": SWINGSTATION_BACKFILL_FROM.isoformat(),
         "SWINGSTATION_MAX_PER_RUN": SWINGSTATION_MAX_PER_RUN,
