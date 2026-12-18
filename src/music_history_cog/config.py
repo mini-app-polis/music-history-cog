@@ -41,11 +41,13 @@ REPAIR_MAX_PER_RUN = int(os.getenv("REPAIR_MAX_PER_RUN", "3"))
 # backfilled playlist never feeds a radio playlist. TIDAL's jobs have a cap of
 # their own, TIDAL_REPAIR_MAX_PER_RUN, so its backfill never starves Spotify's.
 SPOTIFY_BACKFILL_FROM = dt.date.fromisoformat(
-    os.getenv("SPOTIFY_BACKFILL_FROM", "1990-01-01")
+    os.getenv("SPOTIFY_BACKFILL_FROM") or "1990-01-01"
 )
 TIDAL_BACKFILL_FROM = dt.date.fromisoformat(
-    os.getenv("TIDAL_BACKFILL_FROM", "1990-01-01")
+    os.getenv("TIDAL_BACKFILL_FROM") or "1990-01-01"
 )
+# The three dates are settings in the Doppler vault; an empty one keeps the
+# default here.
 # A set none of whose tracks Spotify (or TIDAL) can match gets no playlist,
 # so it stays owed: it is skipped without taking a repair slot, at most this
 # many a run for each service, so a run of them never stalls the backfill.
@@ -56,7 +58,7 @@ TIDAL_REPAIR_MAX_PER_RUN = int(os.getenv("TIDAL_REPAIR_MAX_PER_RUN", "3"))
 # SWINGSTATION_BACKFILL_FROM are published, newest first, at most
 # SWINGSTATION_MAX_PER_RUN a run (SwingStation takes 10 uploads a day).
 SWINGSTATION_BACKFILL_FROM = dt.date.fromisoformat(
-    os.getenv("SWINGSTATION_BACKFILL_FROM", "2026-01-01")
+    os.getenv("SWINGSTATION_BACKFILL_FROM") or "2026-01-01"
 )
 SWINGSTATION_MAX_PER_RUN = int(os.getenv("SWINGSTATION_MAX_PER_RUN", "2"))
 # The daily re-match (rematch.py): in the run whose local hour is
