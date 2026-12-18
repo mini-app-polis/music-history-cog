@@ -264,7 +264,10 @@ def test_a_set_nothing_matches_does_not_take_a_slot(monkeypatch) -> None:
     monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
     monkeypatch.setattr(repair.config, "REPAIR_MAX_PER_RUN", 1)
 
+    synced: list[str] = []
+
     def fake_sync(_sp, name, _tracks, **_k):
+        synced.append(name)
         # The newest set is a routines set: no track matches, no playlist.
         if name.startswith("2026"):
             return SyncOutcome.success()
@@ -276,6 +279,9 @@ def test_a_set_nothing_matches_does_not_take_a_slot(monkeypatch) -> None:
         SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
     )
 
+    # The unmatched set is tried first, newest first, and the slot it did not
+    # take goes to the older set.
+    assert synced == ["2026-10-04 Social", "2018-05-01 Social"]
     assert result.unmatched == ["2026-10-04 Social"]
     assert result.published == ["2018-05-01 Social"]
     assert result.pending == 0
