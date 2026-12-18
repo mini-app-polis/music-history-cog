@@ -74,6 +74,10 @@ the API's `/v1/tidal/authorize`, which saves it to Doppler.
 200 tracks after each new set, as Spotify's is. Unset, new sets'
 tracks are not added to a radio playlist, with a warning; it is not a failure.
 
+Only a new set feeds the radio, so the backfill leaves it empty. To fill it
+once from the newest set playlists, run `python -m music_history_cog.seed_tidal_radio`
+(a dry run), then again with `--apply`; it replaces what the radio holds.
+
 The repair pass gives every set played on or after `TIDAL_BACKFILL_FROM`
 (default 1990-01-01, the whole history) its TIDAL playlist, at most
 `TIDAL_REPAIR_MAX_PER_RUN` (default 3) per sweep, and likewise every set on or
