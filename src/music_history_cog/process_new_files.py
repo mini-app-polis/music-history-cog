@@ -113,6 +113,8 @@ class CsvPipelineStats:
     repaired_tidal_playlists: list[str] = field(default_factory=list)
     repair_failures: list[tuple[str, str]] = field(default_factory=list)
     repairs_pending: int = 0
+    #: Sets owed a playlist that matched no track (none made): skipped.
+    repairs_unmatched: int = 0
     #: The run deadline passed during the repair pass or the playlist
     #: snapshot. Those steps never stop the run — its sets are imported and
     #: reported — so it is said here instead: a failure counted alongside
@@ -332,6 +334,7 @@ def _common_eval(stats: CsvPipelineStats) -> dict:
         "rollback_failed": stats.rollback_failed,
         "repair_failed": stats.repair_failed,
         "repairs_pending": stats.repairs_pending,
+        "repairs_unmatched": stats.repairs_unmatched,
         "swingstation_published": len(stats.swingstation_published),
         "swingstation_failed": stats.swingstation_failed,
         "swingstation_pending": stats.swingstation_pending,
@@ -1252,6 +1255,7 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         _record_tidal_token_expired(stats)
     stats.repair_failures = repair.failed
     stats.repairs_pending = repair.pending
+    stats.repairs_unmatched = len(repair.unmatched)
     if shared_deadline_passed():
         stats.stopped_at_deadline = True
 
@@ -1345,6 +1349,8 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         report.count(f"swingstation_{key}", value)
     if stats.repairs_pending:
         report.count("repairs_pending", stats.repairs_pending)
+    if stats.repairs_unmatched:
+        report.count("repairs_unmatched", stats.repairs_unmatched)
     if stats.duplicate_csv:
         report.note("duplicate_csv")
     if stats.skipped_bad_filename:

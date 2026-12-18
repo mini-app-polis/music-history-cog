@@ -132,10 +132,17 @@ stored:
   fails the run.
 - Playlists are only checked when Spotify credentials are set and the client
   builds; TIDAL's, likewise, only with TIDAL's settings.
-- **TIDAL backfill:** TIDAL playlists are checked back to
-  `TIDAL_BACKFILL_FROM` (2026-01-01), past the window, under a cap of their
-  own, `TIDAL_REPAIR_MAX_PER_RUN` (3), so the backfill never takes Spotify's
-  or the API's repairs. Those left over count in `repairs_pending`.
+- **Playlist backfill:** Spotify playlists are checked back to
+  `SPOTIFY_BACKFILL_FROM` and TIDAL ones to `TIDAL_BACKFILL_FROM` (both
+  1990-01-01, the whole history), past the window; the window bounds only the
+  API ingest check. TIDAL's have a cap of their own, `TIDAL_REPAIR_MAX_PER_RUN`
+  (3), so its backfill never takes Spotify's or the API's repairs. A playlist
+  made for a set older than the window never feeds a radio playlist. Those
+  left over count in `repairs_pending`.
+- **No match:** a set none of whose tracks Spotify (or TIDAL) matches gets no
+  playlist and stays owed. It is skipped without taking a slot and counted in
+  `repairs_unmatched`; at most `REPAIR_MAX_SKIPS_PER_RUN` (5) per service are
+  skipped a sweep.
 
 ## ingest-live-history
 

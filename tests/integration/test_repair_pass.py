@@ -149,15 +149,19 @@ def test_a_complete_set_is_left_alone(
     assert api.severities() == []  # nothing new, nothing repaired: an idle tick
 
 
-def test_sets_older_than_the_lookback_are_not_repaired(
+def test_sets_older_than_the_lookback_are_not_ingested_but_get_a_playlist(
     google: FakeGoogle, api: FakeApi, catalog: FakeSpotify, handler
 ) -> None:
-    _imported_earlier(google, _name(200, "Old Event"))
+    name = _name(200, "Old Event")
+    _imported_earlier(google, name)
 
     handler(_event())
 
+    # The lookback bounds the API ingest check only; the playlist backfill
+    # reaches the whole history, and a backfilled playlist feeds no radio.
     assert api.bodies("/v1/ingest") == []
-    assert len(catalog.playlists) == 1  # just the radio playlist
+    assert catalog.find_playlist_by_name(name) is not None
+    assert [a for a in catalog.added if a[0] == "pl-radio"] == []
 
 
 def test_a_venue_with_a_dot_keeps_its_whole_name(
@@ -366,9 +370,10 @@ def test_the_backfill_reaches_back_to_its_date_beyond_the_lookback(
     handler,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Spotify's repair stops at the lookback; TIDAL's goes to its own date."""
+    """Each playlist backfill goes back to its own date, past the lookback."""
     monkeypatch.setattr("music_history_cog.config.REPAIR_LOOKBACK_DAYS", 10)
     monkeypatch.setattr("music_history_cog.config.TIDAL_BACKFILL_FROM", _days_ago(40))
+    monkeypatch.setattr("music_history_cog.config.SPOTIFY_BACKFILL_FROM", _days_ago(20))
     old = _name(30, "Old Social")
     too_old = _name(50, "Ancient Social")
     for name in (old, too_old):

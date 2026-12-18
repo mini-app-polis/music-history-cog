@@ -11,7 +11,7 @@ A playlist is left as it is, and listed, when no set or more than one set
 has its date, or when a playlist with the new name already exists. The sets
 come from the public ``GET /v1/sets``.
 
-Dry run (prints the plan, changes nothing), then apply::
+Dry run (logs the plan, changes nothing), then apply::
 
     doppler run -p music-history-cog -c prd -- uv run python -m music_history_cog.rename_history_playlists
     doppler run -p music-history-cog -c prd -- uv run python -m music_history_cog.rename_history_playlists --apply
@@ -22,20 +22,21 @@ The playlist snapshot on the API picks the new names up in the next sweep.
 from __future__ import annotations
 
 import argparse
-import os
 import re
-import sys
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-import httpx
+from mini_app_polis import logger as logger_mod
+from mini_app_polis.api import KaianoApiClient
+
+from .api_client import api_client
+
+log = logger_mod.get_logger()
 
 #: The old naming: a set's date, then "History Set".
 HISTORY_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2}) History Set$")
-#: Where the sets are read when KAIANO_API_BASE_URL is not set.
-DEFAULT_API_URL = "https://api.kaianolevine.com"
 _PAGE = 200
 
 
@@ -89,26 +90,24 @@ def plan_renames(playlists: Iterable[dict[str, Any]], sets: Iterable[str]) -> Pl
     return plan
 
 
-def fetch_set_names(base_url: str, http: httpx.Client | None = None) -> list[str]:
-    """Every set's source file, from the public ``GET /v1/sets``."""
-    client = http or httpx.Client(timeout=30.0)
+def fetch_set_names(client: KaianoApiClient | None = None) -> list[str]:
+    """Every set's source file, from ``GET /v1/sets``.
+
+    Read through the cog's API client, which retries and backs off.
+    """
+    client = client or api_client()
     names: list[str] = []
     offset = 0
     while True:
-        response = client.get(
-            f"{base_url.rstrip('/')}/v1/sets",
-            params={"limit": _PAGE, "offset": offset},
-        )
-        response.raise_for_status()
-        page = response.json().get("data") or []
-        names.extend(str(s["source_file"]) for s in page if s.get("source_file"))
+        page = client.list_sets(limit=_PAGE, offset=offset)
+        names.extend(item.source_file for item in page if item.source_file)
         if len(page) < _PAGE:
             return names
         offset += _PAGE
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Print the plan; with ``--apply``, rename. Returns the exit code."""
+    """Log the plan; with ``--apply``, rename. Returns the exit code."""
     parser = argparse.ArgumentParser(
         prog="rename_history_playlists",
         description="Rename 'YYYY-MM-DD History Set' playlists to their sets' names.",
@@ -122,18 +121,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     sp = get_spotify_client()
     if sp is None:
-        print("Spotify client could not be built (see the log).", file=sys.stderr)
+        log.error("Spotify client could not be built (see the log).")
         return 1
-    base_url = os.environ.get("KAIANO_API_BASE_URL") or DEFAULT_API_URL
-    plan = plan_renames(fetch_all_playlists(sp), fetch_set_names(base_url))
+    plan = plan_renames(fetch_all_playlists(sp), fetch_set_names())
 
     for _id, old, new in plan.renames:
-        print(f"rename  {old}  ->  {new}")
+        log.info("rename  %s  ->  %s", old, new)
     for old, why in plan.left:
-        print(f"leave   {old}  ({why})")
-    print(f"{len(plan.renames)} to rename, {len(plan.left)} left as they are.")
+        log.info("leave   %s  (%s)", old, why)
+    log.info("%d to rename, %d left as they are.", len(plan.renames), len(plan.left))
     if not args.apply:
-        print("Dry run: nothing changed. Run again with --apply to rename.")
+        log.info("Dry run: nothing changed. Run again with --apply to rename.")
         return 0
 
     failed = 0
@@ -142,8 +140,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             sp.client.playlist_change_details(playlist_id, name=new)
         except Exception as exc:  # noqa: BLE001 - report each and carry on
             failed += 1
-            print(f"failed  {old}: {exc}", file=sys.stderr)
-    print(f"Renamed {len(plan.renames) - failed} of {len(plan.renames)}.")
+            log.error("failed  %s: %s", old, exc)
+    log.info("Renamed %d of %d.", len(plan.renames) - failed, len(plan.renames))
     return 1 if failed else 0
 
 

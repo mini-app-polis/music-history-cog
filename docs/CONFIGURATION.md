@@ -75,8 +75,13 @@ the API's `/v1/tidal/authorize`, which saves it to Doppler.
 tracks are not added to a radio playlist, with a warning; it is not a failure.
 
 The repair pass gives every set played on or after `TIDAL_BACKFILL_FROM`
-(default 2026-01-01) its TIDAL playlist, at most `TIDAL_REPAIR_MAX_PER_RUN`
-(default 3) per sweep; a backfilled playlist never feeds the radio.
+(default 1990-01-01, the whole history) its TIDAL playlist, at most
+`TIDAL_REPAIR_MAX_PER_RUN` (default 3) per sweep, and likewise every set on or
+after `SPOTIFY_BACKFILL_FROM` (default 1990-01-01) its Spotify playlist, under
+`REPAIR_MAX_PER_RUN`; a backfilled playlist never feeds a radio playlist. A set
+none of whose tracks match is skipped without taking a slot
+(`repairs_unmatched`), at most `REPAIR_MAX_SKIPS_PER_RUN` (default 5) per
+service a sweep.
 
 TIDAL is independent of Spotify: its failures count as `tidal_failed`, and a
 refused token as `tidal_token_expired` (reported once per run, with the
@@ -102,7 +107,7 @@ With `SWINGSTATION_API_KEY` set (and Spotify's credentials, since
 SwingStation publishes the Spotify playlist), every sweep publishes the
 newest sets the API holds without a SwingStation link: at most
 `SWINGSTATION_MAX_PER_RUN` (default 2) a run, back to
-`SWINGSTATION_BACKFILL_FROM` (default 1990-01-01, the whole history), until
+`SWINGSTATION_BACKFILL_FROM` (default 2026-01-01), until
 SwingStation's 10-uploads-a-day limit stops it for the day. Without the key,
 SwingStation is skipped (logged, not a failure).
 

@@ -197,3 +197,110 @@ def test_a_not_ok_tidal_outcome_is_a_named_failure(monkeypatch) -> None:
 
     assert result.tidal_published == ["2026-10-04 Social"]
     assert result.failed == [("2026-10-04 Social", "tidal playlist: radio: x")]
+
+
+def _old_and_new(monkeypatch) -> list:
+    """One set inside the lookback (Oct 2026) and one from 2018, far outside."""
+    sheets = [
+        repair.SetSheet("new", "2026-10-04 Social", dt.date(2026, 10, 4), "Social"),
+        repair.SetSheet("old", "2018-05-01 Social", dt.date(2018, 5, 1), "Social"),
+    ]
+    monkeypatch.setattr(repair, "recent_set_sheets", lambda *_a: sheets)
+    monkeypatch.setattr(repair, "api_base_url", lambda: "")
+    monkeypatch.setattr(repair, "read_tracks_from_sheet", lambda *_a: [])
+    monkeypatch.setattr(repair, "shared_deadline_passed", lambda: False)
+    monkeypatch.setattr(repair, "fetch_all_playlists", lambda _sp: [])
+    return sheets
+
+
+def test_spotify_backfills_past_the_lookback_without_feeding_the_radio(
+    monkeypatch,
+) -> None:
+    from music_history_cog.spotify_sync import SyncOutcome
+
+    _old_and_new(monkeypatch)
+    monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
+    calls: list[tuple[str, bool]] = []
+
+    def fake_sync(_sp, name, _tracks, *, feed_radio):
+        calls.append((name, feed_radio))
+        return SyncOutcome(True, created=True)
+
+    monkeypatch.setattr(repair, "sync_set_to_spotify", fake_sync)
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+    )
+
+    assert calls == [("2026-10-04 Social", True), ("2018-05-01 Social", False)]
+    assert result.published == ["2026-10-04 Social", "2018-05-01 Social"]
+
+
+def test_the_spotify_backfill_stops_at_its_start(monkeypatch) -> None:
+    from music_history_cog.spotify_sync import SyncOutcome
+
+    _old_and_new(monkeypatch)
+    monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(2026, 1, 1))
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repair,
+        "sync_set_to_spotify",
+        lambda _sp, name, _t, **_k: (
+            calls.append(name) or SyncOutcome(True, created=True)
+        ),
+    )
+
+    repair.repair_recent_sets(
+        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+    )
+
+    assert calls == ["2026-10-04 Social"]
+
+
+def test_a_set_nothing_matches_does_not_take_a_slot(monkeypatch) -> None:
+    from music_history_cog.spotify_sync import SyncOutcome
+
+    _old_and_new(monkeypatch)
+    monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
+    monkeypatch.setattr(repair.config, "REPAIR_MAX_PER_RUN", 1)
+
+    synced: list[str] = []
+
+    def fake_sync(_sp, name, _tracks, **_k):
+        synced.append(name)
+        # The newest set is a routines set: no track matches, no playlist.
+        if name.startswith("2026"):
+            return SyncOutcome.success()
+        return SyncOutcome(True, created=True)
+
+    monkeypatch.setattr(repair, "sync_set_to_spotify", fake_sync)
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+    )
+
+    # The unmatched set is tried first, newest first, and the slot it did not
+    # take goes to the older set.
+    assert synced == ["2026-10-04 Social", "2018-05-01 Social"]
+    assert result.unmatched == ["2026-10-04 Social"]
+    assert result.published == ["2018-05-01 Social"]
+    assert result.pending == 0
+
+
+def test_the_skips_a_run_are_limited_per_service(monkeypatch) -> None:
+    from music_history_cog.tidal_sync import TidalOutcome
+
+    _tidal_sheets(monkeypatch, 2, 3, 4)
+    monkeypatch.setattr(repair.config, "REPAIR_MAX_SKIPS_PER_RUN", 2)
+    td = MagicMock()
+    td.owned_playlists.return_value = []
+    monkeypatch.setattr(
+        repair, "sync_set_to_tidal", lambda *_a, **_k: TidalOutcome.success()
+    )
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+    )
+
+    assert result.unmatched == ["2026-10-04 Social", "2026-10-03 Social"]
+    assert result.pending == 1
