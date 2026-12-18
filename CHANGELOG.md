@@ -1,3 +1,16 @@
+# [1.11.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.10.1...v1.11.0) (2026-12-18)
+
+
+### Bug Fixes
+
+* read sets through the API client with retries and log the rename plan instead of printing it ([b16b6ce](https://github.com/mini-app-polis/music-history-cog/commit/b16b6ce7fa33c27869fdaad89cd13a53fc0416f2)), closes [#24](https://github.com/mini-app-polis/music-history-cog/issues/24) [#28](https://github.com/mini-app-polis/music-history-cog/issues/28) [#29](https://github.com/mini-app-polis/music-history-cog/issues/29) [#30](https://github.com/mini-app-polis/music-history-cog/issues/30)
+
+
+### Features
+
+* backfill Spotify and TIDAL playlists over the whole history and SwingStation from 2026, skipping sets with no matches ([715502b](https://github.com/mini-app-polis/music-history-cog/commit/715502bd5881bc74f3d9ecf9eb20ede6125cb441))
+* backfill Spotify and TIDAL playlists over the whole history and SwingStation from 2026, skipping sets with no matches ([caf3691](https://github.com/mini-app-polis/music-history-cog/commit/caf36913966d8b7bd83b3cf5fa29011ead4a65cf))
+
 ## [1.10.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.10.0...v1.10.1) (2026-12-17)
 
 
