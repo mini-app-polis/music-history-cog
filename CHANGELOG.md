@@ -1,3 +1,12 @@
+## [1.12.2](https://github.com/mini-app-polis/music-history-cog/compare/v1.12.1...v1.12.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.27.1 ([a31bfb5](https://github.com/mini-app-polis/music-history-cog/commit/a31bfb5041adb54a004bff7b2237f28d58c35e21))
+* **deps:** bump the minor-and-patch group with 2 updates ([a3cb0ef](https://github.com/mini-app-polis/music-history-cog/commit/a3cb0ef157c2fa56cc66c0f667d32c2d9cdc7d6c))
+* **swingstation:** place sets without play times by the day's one located calendar event ([c2af418](https://github.com/mini-app-polis/music-history-cog/commit/c2af41891774692161259884b24b3ae3cf0c09f9))
+
 ## [1.12.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.12.0...v1.12.1) (2026-12-18)
 
 
