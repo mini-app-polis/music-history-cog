@@ -1,3 +1,12 @@
+## [1.12.3](https://github.com/mini-app-polis/music-history-cog/compare/v1.12.2...v1.12.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.28.0 ([3409b2f](https://github.com/mini-app-polis/music-history-cog/commit/3409b2f4754dd0690d8ed8daf2e8de7094029404))
+* **swingstation:** start a set without play times at the day's first DJ booking ([86d9abe](https://github.com/mini-app-polis/music-history-cog/commit/86d9abebcaf25bea246bd2a643b5f45f723a2eaa))
+* **swingstation:** start sets at the venue's local time, from its address ([fd504a1](https://github.com/mini-app-polis/music-history-cog/commit/fd504a1ce5c9d3b15771ec30865f1da301cf0f58))
+
 ## [1.12.2](https://github.com/mini-app-polis/music-history-cog/compare/v1.12.1...v1.12.2) (2026-12-20)
 
 
