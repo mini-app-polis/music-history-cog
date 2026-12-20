@@ -204,6 +204,27 @@ def test_repairs_are_capped_per_run_newest_first(
     assert "repairs_pending" not in api.reports()[1]["description"]
 
 
+def test_sets_that_match_nothing_never_stop_the_backfill(
+    google: FakeGoogle, api: FakeApi, catalog: FakeSpotify, handler
+) -> None:
+    # Six sets that can never get a playlist, newer than one that can: empty
+    # sets and test sheets, more than any per-run limit would let past.
+    drive = google.drive
+    empty = "Label,Title,Remix,Artist,Comment,Genre,Length,BPM,Year\n"
+    for n in range(300, 306):
+        name = _name(n, f"Test {n}")
+        drive.add_sheet(
+            drive.ensure_folder(DJ_SETS_FOLDER, name[:4]), f"{name}.csv", empty
+        )
+    older = _name(400, "Old Event")
+    _imported_earlier(google, older)
+
+    handler(_event())
+
+    assert catalog.find_playlist_by_name(older) is not None
+    assert "6 repairs unmatched" in api.reports()[0]["description"]
+
+
 def test_a_failed_repair_warns_by_name_and_is_tried_again(
     google: FakeGoogle, api: FakeApi, handler
 ) -> None:

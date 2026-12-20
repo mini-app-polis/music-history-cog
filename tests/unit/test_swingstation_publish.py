@@ -598,17 +598,20 @@ def test_an_unplaced_venue_does_not_take_a_slot(world, monkeypatch) -> None:
     assert result.pending == 0
 
 
-def test_the_skips_a_run_are_limited(world, monkeypatch) -> None:
-    monkeypatch.setattr(sp_mod.config, "SWINGSTATION_MAX_SKIPS_PER_RUN", 1)
-    world.ss.events.return_value = []
+def test_unmapped_sets_never_stop_the_pass(world) -> None:
+    # Twelve sets whose venues cannot be placed come first, newest first;
+    # the set after them still publishes.
+    unplaced = [_sheet(day, f"Nowhere {day}") for day in range(13, 25)]
+    world.sheets[:0] = unplaced
+    for sheet in unplaced:
+        world.held[sheet.name] = _held(sheet)
 
     result = sp_mod.publish_sets(
         SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=None
     )
 
-    assert result.unmapped == [(world.sheets[0].name, "TC Rebels")]
-    assert result.pending == 1
-    world.ss.publish_social.assert_not_called()
+    assert len(result.unmapped) == 12
+    assert world.sheets[12].name in result.published
 
 
 class _Places:

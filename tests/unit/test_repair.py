@@ -287,20 +287,29 @@ def test_a_set_nothing_matches_does_not_take_a_slot(monkeypatch) -> None:
     assert result.pending == 0
 
 
-def test_the_skips_a_run_are_limited_per_service(monkeypatch) -> None:
+def test_unmatched_sets_never_stop_the_pass(monkeypatch) -> None:
     from music_history_cog.tidal_sync import TidalOutcome
 
-    _tidal_sheets(monkeypatch, 2, 3, 4)
-    monkeypatch.setattr(repair.config, "REPAIR_MAX_SKIPS_PER_RUN", 2)
+    _tidal_sheets(monkeypatch, 1, 2, 3, 4)
     td = MagicMock()
     td.owned_playlists.return_value = []
+    # Every set but the oldest matches nothing: an empty set, test sheets.
     monkeypatch.setattr(
-        repair, "sync_set_to_tidal", lambda *_a, **_k: TidalOutcome.success()
+        repair,
+        "sync_set_to_tidal",
+        lambda _td, name, *_a, **_k: TidalOutcome(
+            True, created=name.startswith("2026-10-01")
+        ),
     )
 
     result = repair.repair_recent_sets(
         SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
     )
 
-    assert result.unmatched == ["2026-10-04 Social", "2026-10-03 Social"]
-    assert result.pending == 1
+    assert result.unmatched == [
+        "2026-10-04 Social",
+        "2026-10-03 Social",
+        "2026-10-02 Social",
+    ]
+    assert result.tidal_published == ["2026-10-01 Social"]
+    assert result.pending == 0

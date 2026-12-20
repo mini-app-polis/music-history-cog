@@ -181,15 +181,15 @@ def _work(
     """Do ``jobs`` in order until ``cap`` of them did something.
 
     A playlist job that matched no track made no playlist and did nothing:
-    the set stays owed, so it is skipped without taking a slot, and at most
-    :data:`~music_history_cog.config.REPAIR_MAX_SKIPS_PER_RUN` are skipped,
-    so a run of such sets never stalls the jobs after them. The jobs not
-    reached count as pending.
+    the set stays owed, so it is skipped without taking a slot, and the pass
+    goes on to the next. However many such sets there are (an empty set, a
+    routines set of dancers' names, a test sheet), they never stall the jobs
+    after them; the cap and the run's deadline are what end a pass. The jobs
+    not reached count as pending.
     """
     done = 0
-    skips_left = max(config.REPAIR_MAX_SKIPS_PER_RUN, 0)
     for index, (sheet, job) in enumerate(jobs):
-        if done >= cap or skips_left <= 0:
+        if done >= cap:
             result.pending += len(jobs) - index
             return
         if shared_deadline_passed():
@@ -225,7 +225,6 @@ def _work(
                 result.failed.append((sheet.name, f"tidal playlist: {exc}"))
                 continue
             if tidal.ok and not tidal.created and not tidal.token_expired:
-                skips_left -= 1
                 result.unmatched.append(sheet.name)
                 continue
             done += 1
@@ -249,7 +248,6 @@ def _work(
             result.failed.append((sheet.name, f"playlist: {exc}"))
             continue
         if outcome.ok and not outcome.created and not outcome.token_expired:
-            skips_left -= 1
             result.unmatched.append(sheet.name)
             continue
         done += 1

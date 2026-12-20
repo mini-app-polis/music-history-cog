@@ -84,8 +84,8 @@ The repair pass gives every set played on or after `TIDAL_BACKFILL_FROM`
 after `SPOTIFY_BACKFILL_FROM` (default 1990-01-01) its Spotify playlist, under
 `REPAIR_MAX_PER_RUN`; a backfilled playlist never feeds a radio playlist. A set
 none of whose tracks match is skipped without taking a slot
-(`repairs_unmatched`), at most `REPAIR_MAX_SKIPS_PER_RUN` (default 5) per
-service a sweep.
+(`repairs_unmatched`), and the pass goes on to the sets after it: however many
+there are, they never stop the backfill.
 
 TIDAL is independent of Spotify: its failures count as `tidal_failed`, and a
 refused token as `tidal_token_expired` (reported once per run, with the
@@ -132,8 +132,8 @@ its city, and optionally country and type. Until then its sets are skipped
 and named in the run report (`swingstation_unmapped_venue`), without taking
 a publishing slot. A set none of whose tracks Spotify can match (a routines
 set of dancers' names, say) has no playlist to publish; it is skipped the same
-way and counted (`swingstation_no_playlist`). At most
-`SWINGSTATION_MAX_SKIPS_PER_RUN` (default 10) sets are skipped a run.
+way and counted (`swingstation_no_playlist`). However many sets are
+skipped, the pass goes on to the ones after them.
 
 With the key, the DJ's SwingStation stats (totals, each set's numbers and
 the top songs) are also read and stored in the API every

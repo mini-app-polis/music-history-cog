@@ -48,10 +48,6 @@ TIDAL_BACKFILL_FROM = dt.date.fromisoformat(
 )
 # The three dates are settings in the Doppler vault; an empty one keeps the
 # default here.
-# A set none of whose tracks Spotify (or TIDAL) can match gets no playlist,
-# so it stays owed: it is skipped without taking a repair slot, at most this
-# many a run for each service, so a run of them never stalls the backfill.
-REPAIR_MAX_SKIPS_PER_RUN = int(os.getenv("REPAIR_MAX_SKIPS_PER_RUN", "5"))
 TIDAL_REPAIR_MAX_PER_RUN = int(os.getenv("TIDAL_REPAIR_MAX_PER_RUN", "3"))
 
 # SwingStation (swingstation_publish.py): sets played on or after
@@ -87,8 +83,6 @@ SWINGSTATION_NEW_EVENTS: dict[str, dict[str, str]] = {
 # word (case ignored), e.g. "Deejaying". It starts at the first booking, and
 # its venue is the first booking's location that can be placed.
 SWINGSTATION_DJ_EVENT_WORD = "deejay"
-# At most this many such sets are skipped a run before the pass stops.
-SWINGSTATION_MAX_SKIPS_PER_RUN = int(os.getenv("SWINGSTATION_MAX_SKIPS_PER_RUN", "10"))
 
 # SPOTIPY_REDIRECT_URI and LOGGING_LEVEL are read by common-python-utils
 # (mini_app_polis.config, mini_app_polis.logger), not here.
@@ -110,11 +104,9 @@ def effective_settings() -> dict[str, object]:
         "REPAIR_MAX_PER_RUN": REPAIR_MAX_PER_RUN,
         "SPOTIFY_BACKFILL_FROM": SPOTIFY_BACKFILL_FROM.isoformat(),
         "TIDAL_BACKFILL_FROM": TIDAL_BACKFILL_FROM.isoformat(),
-        "REPAIR_MAX_SKIPS_PER_RUN": REPAIR_MAX_SKIPS_PER_RUN,
         "TIDAL_REPAIR_MAX_PER_RUN": TIDAL_REPAIR_MAX_PER_RUN,
         "SWINGSTATION_BACKFILL_FROM": SWINGSTATION_BACKFILL_FROM.isoformat(),
         "SWINGSTATION_MAX_PER_RUN": SWINGSTATION_MAX_PER_RUN,
-        "SWINGSTATION_MAX_SKIPS_PER_RUN": SWINGSTATION_MAX_SKIPS_PER_RUN,
         "SWINGSTATION_STATS_EVERY_HOURS": SWINGSTATION_STATS_EVERY_HOURS,
         "REMATCH_HOUR": REMATCH_HOUR,
         "REMATCH_LOOKBACK_DAYS": REMATCH_LOOKBACK_DAYS,
