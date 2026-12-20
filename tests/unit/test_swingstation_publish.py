@@ -873,7 +873,13 @@ def test_apply_republishes_with_replace_and_records_only_the_start(
 def test_a_set_with_no_other_start_is_left_alone(published, monkeypatch) -> None:
     monkeypatch.setattr(sp_mod, "read_tracks_from_sheet", lambda *_a: _tracks(""))
 
-    assert sp_mod.correct_start_times(MagicMock(), ss=published.ss, calendar=None) == []
+    fixes = sp_mod.correct_start_times(
+        MagicMock(), ss=published.ss, calendar=None, apply=True
+    )
+
+    assert fixes == []
+    published.ss.publish_social.assert_not_called()
+    published.api.record_set_publishing.assert_not_called()
 
 
 def test_one_failure_does_not_stop_the_rest(published) -> None:
