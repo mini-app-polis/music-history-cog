@@ -1,3 +1,10 @@
+## [1.12.4](https://github.com/mini-app-polis/music-history-cog/compare/v1.12.3...v1.12.4) (2026-12-20)
+
+
+### Bug Fixes
+
+* **swingstation:** match venues to events ignoring spaces and punctuation ([7e6621b](https://github.com/mini-app-polis/music-history-cog/commit/7e6621b23b82376c7fa6c3cff73d1a199d7420f0))
+
 ## [1.12.3](https://github.com/mini-app-polis/music-history-cog/compare/v1.12.2...v1.12.3) (2026-12-20)
 
 
