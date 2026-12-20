@@ -35,7 +35,11 @@ from music_history_cog.spotify_sync import (
     reauth_url,
     sync_set_to_spotify,
 )
-from music_history_cog.swingstation_publish import publish_sets, pull_stats
+from music_history_cog.swingstation_publish import (
+    publish_sets,
+    pull_stats,
+    venue_aliases,
+)
 from music_history_cog.tidal_sync import (
     get_tidal_client,
     missing_tidal_settings,
@@ -1403,7 +1407,13 @@ def _rematch(g: GoogleAPI, stats: CsvPipelineStats, sp: object | None) -> None:
             calendar = CalendarFacade.from_env()
         except Exception:  # noqa: BLE001 - start times fall back without it
             calendar = None
-    result = rematch_sets(g, sp=sp, ss=ss, calendar=calendar)
+    result = rematch_sets(
+        g,
+        sp=sp,
+        ss=ss,
+        calendar=calendar,
+        aliases=venue_aliases() if ss is not None else None,
+    )
     stats.rematch_refilled = result.refilled
     stats.rematch_republished = result.republished
     stats.rematch_failures = result.failed
@@ -1442,7 +1452,14 @@ def _publish_to_swingstation(
         except Exception as exc:  # noqa: BLE001 - only addresses are read without it
             get_prefect_logger().warning("Places lookup not available: %s", exc)
             places = None
-        result = publish_sets(g, sp=sp, ss=ss, calendar=calendar, places=places)
+        result = publish_sets(
+            g,
+            sp=sp,
+            ss=ss,
+            calendar=calendar,
+            places=places,
+            aliases=venue_aliases(),
+        )
         stats.swingstation_published = result.published
         stats.swingstation_failures = result.failed
         stats.swingstation_unmapped = result.unmapped

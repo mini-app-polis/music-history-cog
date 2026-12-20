@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 from mini_app_polis import logger as logger_mod
 from mini_app_polis.google import GoogleAPI
+from mini_app_polis.music import VenueAliases
 from mini_app_polis.swingstation import SocialSet, SwingStationAPI, SwingStationEvent
 
 import music_history_cog.config as config
@@ -73,6 +74,7 @@ def rematch_sets(
     ss: SwingStationAPI | None,
     calendar: Any | None = None,
     on: dt.date | None = None,
+    aliases: VenueAliases | None = None,
 ) -> RematchResult:
     """Search recent sets again; refill playlists that gain tracks and
     republish them to SwingStation. Never raises for one set's failure."""
@@ -111,7 +113,7 @@ def rematch_sets(
                 continue
             if events is None:
                 events = ss.events()
-            event_id, new_event = event_for(sheet.venue, events)
+            event_id, new_event = event_for(sheet.venue, events, aliases)
             if event_id is None and new_event is None:
                 result.failed.append(
                     (sheet.name, f"republish: venue {sheet.venue} has no event")

@@ -59,6 +59,7 @@ from mini_app_polis.api.contract import (
     SwingStationTotals,
 )
 from mini_app_polis.google import GoogleAPI
+from mini_app_polis.music import VenueAliases
 from mini_app_polis.music.catalog_key import build_ingest_tracks
 from mini_app_polis.swingstation import (
     NewEvent,
@@ -231,28 +232,61 @@ def event_key(name: str) -> str:
     return re.sub(r"[^0-9a-z]", "", name.casefold())
 
 
+def venue_aliases() -> VenueAliases:
+    """The API's venue and event alias list, as a resolver; an empty one
+    (every name as written) when it cannot be read, so publishing goes on."""
+    try:
+        return VenueAliases.from_items(api_client().list_venue_aliases())
+    except Exception as exc:  # noqa: BLE001 - names are compared as written
+        log.warning("swingstation: venue aliases not read: %s", exc)
+        return VenueAliases()
+
+
 def event_for(
-    venue: str, events: list[SwingStationEvent]
+    venue: str,
+    events: list[SwingStationEvent],
+    aliases: VenueAliases | None = None,
 ) -> tuple[str | None, NewEvent | None]:
     """``(event_id, None)``, ``(None, new_event)``, or ``(None, None)`` when
     the venue is in neither SwingStation nor the new-events map.
 
     Names match as SwingStation matches them, ignoring case, spaces and
     punctuation: a set file's "TCRebels" is SwingStation's "TC Rebels", which
-    refuses a new event of that name."""
-    wanted = event_key(venue)
+    refuses a new event of that name. Both names are resolved through the
+    alias list first, so a set file's "GNDC" finds SwingStation's "Grand
+    National Dance Championship", and an event SwingStation holds under a
+    short name is found by the long one. A new event takes the resolved name.
+    """
+    names = aliases or VenueAliases()
+    resolved = names.resolve(venue)
+    wanted = event_key(resolved)
     for event in events:
-        if event_key(event.name) == wanted:
+        if event_key(names.resolve(event.name)) == wanted:
             return event.id, None
-    place = config.SWINGSTATION_NEW_EVENTS.get(venue.strip())
+    place = config.SWINGSTATION_NEW_EVENTS.get(
+        resolved
+    ) or config.SWINGSTATION_NEW_EVENTS.get(venue.strip())
     if place is None:
         return None, None
     return None, NewEvent(
-        name=venue.strip(),
+        name=resolved,
         city=place["city"],
         country=place.get("country", "US"),
         type=place.get("type", "local event"),
     )
+
+
+class AliasedPlaces:
+    """A Places lookup that asks by the name a calendar location stands for
+    (the alias list's "The Historic Triune Masonic Temple" for "Triune
+    Masonic Temple"), so one place is looked up, and cached, one way."""
+
+    def __init__(self, places: Any, aliases: VenueAliases) -> None:
+        self._places = places
+        self._aliases = aliases
+
+    def address(self, query: str) -> Any:
+        return self._places.address(self._aliases.resolve(query))
 
 
 # US states and territories, by code and by name, as calendar locations
@@ -501,11 +535,16 @@ def publish_sets(
     ss: SwingStationAPI,
     calendar: Any | None,
     places: Any | None = None,
+    aliases: VenueAliases | None = None,
     skip: Collection[str] = (),
 ) -> PublishResult:
     """Publish the newest unpublished sets. Never raises for a set's failure:
     it is reported and tried again next run. ``places`` looks up a calendar
-    location that is only a place's name (:func:`place_of`)."""
+    location that is only a place's name (:func:`place_of`); ``aliases``
+    resolves venue, event and location names (:func:`event_for`)."""
+    names = aliases or VenueAliases()
+    if places is not None and len(names):
+        places = AliasedPlaces(places, names)
     result = PublishResult()
     try:
         held = _held_sets()
@@ -537,7 +576,7 @@ def publish_sets(
     for sheet, api_set in owed:
         if attempts >= cap or shared_deadline_passed():
             break
-        event_id, new_event = event_for(sheet.venue, events)
+        event_id, new_event = event_for(sheet.venue, events, names)
         tracks: list[dict] | None = None
         if event_id is None and new_event is None:
             try:
@@ -553,7 +592,7 @@ def publish_sets(
                 log.warning("swingstation: no place for %s: %s", sheet.name, exc)
                 place = None
             if place is not None:
-                new_event = NewEvent(name=sheet.venue.strip(), **place)
+                new_event = NewEvent(name=names.resolve(sheet.venue), **place)
         if event_id is None and new_event is None:
             result.unmapped.append((sheet.name, sheet.venue))
             reached += 1

@@ -323,6 +323,8 @@ class FakeApi:
     calls: dict[str, list[dict]] = field(default_factory=dict)
     sets: list[dict] = field(default_factory=list)
     stats_readings: list[dict] = field(default_factory=list)
+    #: What ``GET /v1/venues/aliases`` answers: ``(alias, venue)`` pairs.
+    venue_aliases: list[tuple[str, str]] = field(default_factory=list)
     auth: list[str] = field(default_factory=list)
     hosts: list[str] = field(default_factory=list)
     _faults: dict[str, list[int]] = field(default_factory=dict)
@@ -357,6 +359,19 @@ class FakeApi:
             json={
                 "data": {"captured_at": now},
                 "meta": {"count": 1, "total": 1, "version": "test"},
+            },
+        )
+
+    def _aliases(self, _request: httpx.Request) -> httpx.Response:
+        pending = self._faults.get("GET /v1/venues/aliases")
+        if pending:
+            return httpx.Response(pending.pop(0), json={"detail": "injected"})
+        data = [{"alias": a, "venue": v} for a, v in self.venue_aliases]
+        return httpx.Response(
+            200,
+            json={
+                "data": data,
+                "meta": {"count": len(data), "total": len(data), "version": "test"},
             },
         )
 
@@ -501,6 +516,7 @@ def install_api(router: respx.MockRouter, api: FakeApi, base: str) -> None:
     )
     router.post(f"{base}/v1/swingstation/stats").mock(side_effect=api._store_stats)
     router.get(f"{base}/v1/swingstation/stats").mock(side_effect=api._latest_stats)
+    router.get(f"{base}/v1/venues/aliases").mock(side_effect=api._aliases)
 
 
 # ── Spotify ──────────────────────────────────────────────────────────────

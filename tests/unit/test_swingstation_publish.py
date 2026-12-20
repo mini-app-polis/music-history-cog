@@ -743,3 +743,54 @@ def test_a_set_with_play_times_starts_at_its_events_local_time() -> None:
     assert sp_mod.start_time(
         None, calendar, DAY, _tracks("21:00"), places=places, cache={}
     ) == dt.time(19, 0)
+
+
+# ── venue aliases ─────────────────────────────────────────────────────────
+
+
+ALIASES = sp_mod.VenueAliases(
+    [
+        ("GNDC", "Grand National Dance Championship"),
+        ("DCSX", "DC Swing eXperience"),
+        ("Triune Masonic Temple", "The Historic Triune Masonic Temple"),
+    ]
+)
+
+
+def test_an_alias_finds_the_event_by_its_full_name() -> None:
+    events = [
+        SwingStationEvent("g", "Grand National Dance Championship", "c", "X", "US")
+    ]
+    assert sp_mod.event_for("GNDC", events, ALIASES) == ("g", None)
+    assert sp_mod.event_for("GNDC", events) == (None, None)  # without the list
+
+
+def test_an_event_swingstation_holds_by_a_short_name_is_found_by_the_long() -> None:
+    events = [SwingStationEvent("d", "DCSX", "convention", "Herndon", "US")]
+    assert sp_mod.event_for("DC Swing eXperience", events, ALIASES) == ("d", None)
+
+
+def test_a_new_event_takes_the_resolved_name(monkeypatch) -> None:
+    monkeypatch.setattr(
+        sp_mod.config, "SWINGSTATION_NEW_EVENTS", {"GNDC": {"city": "Columbus"}}
+    )
+    assert sp_mod.event_for("GNDC", [], ALIASES) == (
+        None,
+        NewEvent("Grand National Dance Championship", "Columbus", "US", "local event"),
+    )
+
+
+def test_places_are_asked_by_the_name_a_location_stands_for() -> None:
+    places = _Places(
+        {"The Historic Triune Masonic Temple": _found("Saint Paul", "America/Chicago")}
+    )
+    aliased = sp_mod.AliasedPlaces(places, ALIASES)
+    assert aliased.address("Triune Masonic Temple").city == "Saint Paul"
+    assert places.asked == ["The Historic Triune Masonic Temple"]
+
+
+def test_unreadable_aliases_are_an_empty_list(monkeypatch) -> None:
+    client = MagicMock()
+    client.list_venue_aliases.side_effect = RuntimeError("503")
+    monkeypatch.setattr(sp_mod, "api_client", lambda: client)
+    assert len(sp_mod.venue_aliases()) == 0
