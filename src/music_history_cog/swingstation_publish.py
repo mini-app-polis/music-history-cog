@@ -565,10 +565,10 @@ def publish_sets(
         if sheet.name in held and not held[sheet.name].swingstation_set_id
     ]
     cap = max(config.SWINGSTATION_MAX_PER_RUN, 0)
-    # A set whose venue cannot be placed is skipped without taking a slot,
-    # so it never holds up the sets after it; at most this many are
-    # skipped a run, so a long run of them costs a few calendar reads.
-    skips_left = max(config.SWINGSTATION_MAX_SKIPS_PER_RUN, 0)
+    # A set whose venue cannot be placed, or that has no playlist, is
+    # skipped without taking a slot and the pass goes on: however many there
+    # are, they never hold up the sets after them. The cap and the run's
+    # deadline end a pass.
     attempts = 0
     reached = 0
     looked_up: dict[str, Any] = {}
@@ -596,9 +596,6 @@ def publish_sets(
         if event_id is None and new_event is None:
             result.unmapped.append((sheet.name, sheet.venue))
             reached += 1
-            skips_left -= 1
-            if skips_left <= 0:
-                break
             continue
         attempts += 1
         try:
@@ -612,9 +609,6 @@ def publish_sets(
                 result.no_playlist.append(sheet.name)
                 reached += 1
                 attempts -= 1
-                skips_left -= 1
-                if skips_left <= 0:
-                    break
                 continue
             starts = start_time(
                 api_set.start_time,

@@ -132,8 +132,8 @@ its city, and optionally country and type. Until then its sets are skipped
 and named in the run report (`swingstation_unmapped_venue`), without taking
 a publishing slot. A set none of whose tracks Spotify can match (a routines
 set of dancers' names, say) has no playlist to publish; it is skipped the same
-way and counted (`swingstation_no_playlist`). At most
-`SWINGSTATION_MAX_SKIPS_PER_RUN` (default 10) sets are skipped a run.
+way and counted (`swingstation_no_playlist`). However many sets are
+skipped, the pass goes on to the ones after them.
 
 With the key, the DJ's SwingStation stats (totals, each set's numbers and
 the top songs) are also read and stored in the API every

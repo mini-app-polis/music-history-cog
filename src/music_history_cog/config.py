@@ -83,8 +83,6 @@ SWINGSTATION_NEW_EVENTS: dict[str, dict[str, str]] = {
 # word (case ignored), e.g. "Deejaying". It starts at the first booking, and
 # its venue is the first booking's location that can be placed.
 SWINGSTATION_DJ_EVENT_WORD = "deejay"
-# At most this many such sets are skipped a run before the pass stops.
-SWINGSTATION_MAX_SKIPS_PER_RUN = int(os.getenv("SWINGSTATION_MAX_SKIPS_PER_RUN", "10"))
 
 # SPOTIPY_REDIRECT_URI and LOGGING_LEVEL are read by common-python-utils
 # (mini_app_polis.config, mini_app_polis.logger), not here.
@@ -109,7 +107,6 @@ def effective_settings() -> dict[str, object]:
         "TIDAL_REPAIR_MAX_PER_RUN": TIDAL_REPAIR_MAX_PER_RUN,
         "SWINGSTATION_BACKFILL_FROM": SWINGSTATION_BACKFILL_FROM.isoformat(),
         "SWINGSTATION_MAX_PER_RUN": SWINGSTATION_MAX_PER_RUN,
-        "SWINGSTATION_MAX_SKIPS_PER_RUN": SWINGSTATION_MAX_SKIPS_PER_RUN,
         "SWINGSTATION_STATS_EVERY_HOURS": SWINGSTATION_STATS_EVERY_HOURS,
         "REMATCH_HOUR": REMATCH_HOUR,
         "REMATCH_LOOKBACK_DAYS": REMATCH_LOOKBACK_DAYS,
