@@ -1,3 +1,11 @@
+## [1.13.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.13.0...v1.13.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **repair:** sets that match nothing never stop the backfill ([29b113c](https://github.com/mini-app-polis/music-history-cog/commit/29b113cb671d2517b133c6018b1ac376235149c3))
+* **swingstation:** sets that cannot be published never stop the pass ([81a44f5](https://github.com/mini-app-polis/music-history-cog/commit/81a44f583db8654eb090b82746ac825b39a9a976))
+
 # [1.13.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.12.4...v1.13.0) (2026-12-20)
 
 
