@@ -1,3 +1,10 @@
+# [1.14.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.13.1...v1.14.0) (2026-12-20)
+
+
+### Features
+
+* **swingstation:** script to correct sets published at the default start time ([d9eb61f](https://github.com/mini-app-polis/music-history-cog/commit/d9eb61f4c05161432a98c6d3e8e5e38864ae85ea))
+
 ## [1.13.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.13.0...v1.13.1) (2026-12-20)
 
 
