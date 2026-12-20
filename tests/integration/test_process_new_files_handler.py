@@ -752,6 +752,27 @@ def test_a_set_out_of_town_starts_at_the_venues_local_time(
     assert api.set_named(SET_NAME)["start_time"] == "22:00:00"
 
 
+def test_a_venue_spelled_without_spaces_uses_swingstations_event(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    swingstation: FakeSwingStation,
+    handler,
+) -> None:
+    from mini_app_polis.swingstation import SwingStationEvent
+
+    swingstation.events_listed = [
+        SwingStationEvent("ev-madjam", "MAD jam", "convention", "Reston", "US")
+    ]
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)  # "MADjam"
+
+    handler(_event())
+
+    [upload] = swingstation.uploads
+    assert (upload.event_id, upload.new_event) == ("ev-madjam", None)
+
+
 def test_swingstation_stats_are_stored_when_due_and_reported(
     google: FakeGoogle,
     api: FakeApi,

@@ -225,14 +225,24 @@ def start_time(
 # ── Event ─────────────────────────────────────────────────────────────────
 
 
+def event_key(name: str) -> str:
+    """A venue or event name as names are compared: letters and digits only,
+    case ignored."""
+    return re.sub(r"[^0-9a-z]", "", name.casefold())
+
+
 def event_for(
     venue: str, events: list[SwingStationEvent]
 ) -> tuple[str | None, NewEvent | None]:
     """``(event_id, None)``, ``(None, new_event)``, or ``(None, None)`` when
-    the venue is in neither SwingStation nor the new-events map."""
-    wanted = venue.strip().casefold()
+    the venue is in neither SwingStation nor the new-events map.
+
+    Names match as SwingStation matches them, ignoring case, spaces and
+    punctuation: a set file's "TCRebels" is SwingStation's "TC Rebels", which
+    refuses a new event of that name."""
+    wanted = event_key(venue)
     for event in events:
-        if event.name.strip().casefold() == wanted:
+        if event_key(event.name) == wanted:
             return event.id, None
     place = config.SWINGSTATION_NEW_EVENTS.get(venue.strip())
     if place is None:
