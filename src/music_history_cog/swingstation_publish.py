@@ -286,6 +286,8 @@ class AliasedPlaces:
         self._aliases = aliases
 
     def address(self, query: str) -> Any:
+        """The Places address for a location, looked up by the name its
+        alias stands for."""
         return self._places.address(self._aliases.resolve(query))
 
 
