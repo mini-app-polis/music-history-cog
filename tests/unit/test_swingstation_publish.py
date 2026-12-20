@@ -797,3 +797,95 @@ def test_unreadable_aliases_are_an_empty_list(monkeypatch) -> None:
     client.list_venue_aliases.side_effect = RuntimeError("503")
     monkeypatch.setattr(sp_mod, "api_client", lambda: client)
     assert len(sp_mod.venue_aliases()) == 0
+
+
+# ── correcting default start times ────────────────────────────────────────
+
+
+@pytest.fixture
+def published(monkeypatch):
+    """Three published sets: two at the default start, one at 19:30, and one
+    set not yet published."""
+    sheets = [_sheet(12), _sheet(5), _sheet(3), _sheet(1)]
+    held = {
+        sheets[0].name: _held(
+            sheets[0],
+            swingstation_set_id="s12",
+            spotify_playlist_id="pl12",
+            start_time=sp_mod.DEFAULT_START,
+        ),
+        sheets[1].name: _held(
+            sheets[1], swingstation_set_id="s5", spotify_playlist_id="pl5"
+        ),
+        sheets[2].name: _held(
+            sheets[2],
+            swingstation_set_id="s3",
+            spotify_playlist_id="pl3",
+            start_time=dt.time(19, 30),
+        ),
+        sheets[3].name: _held(sheets[3]),
+    }
+    api = MagicMock()
+    monkeypatch.setattr(sp_mod, "api_client", lambda: api)
+    monkeypatch.setattr(sp_mod, "_held_sets", lambda: held)
+    monkeypatch.setattr(sp_mod, "recent_set_sheets", lambda *_a: sheets)
+    monkeypatch.setattr(sp_mod, "read_tracks_from_sheet", lambda *_a: _tracks("21:00"))
+    ss = MagicMock()
+    ss.events.return_value = [
+        SwingStationEvent("e1", "TC Rebels", "local event", "Saint Paul", "US")
+    ]
+    return SimpleNamespace(sheets=sheets, held=held, api=api, ss=ss)
+
+
+def test_a_dry_run_lists_default_starts_and_changes_nothing(published) -> None:
+    fixes = sp_mod.correct_start_times(MagicMock(), ss=published.ss, calendar=None)
+
+    assert [(f.name, f.start, f.applied) for f in fixes] == [
+        (published.sheets[0].name, dt.time(21, 0), False),
+        (published.sheets[1].name, dt.time(21, 0), False),
+    ]
+    published.ss.publish_social.assert_not_called()
+    published.api.record_set_publishing.assert_not_called()
+
+
+def test_apply_republishes_with_replace_and_records_only_the_start(
+    published,
+) -> None:
+    fixes = sp_mod.correct_start_times(
+        MagicMock(), ss=published.ss, calendar=None, apply=True
+    )
+
+    assert all(f.applied and f.error is None for f in fixes)
+    calls = published.ss.publish_social.call_args_list
+    assert [c.kwargs for c in calls[:2]] == [
+        {"replace": True, "dry_run": True},
+        {"replace": True},
+    ]
+    social = calls[1].args[0]
+    assert social.start_time == dt.time(21, 0)
+    assert social.event_id == "e1"
+    assert social.spotify_url == sp_mod.spotify_url("pl12")
+    set_id, payload = published.api.record_set_publishing.call_args_list[0].args
+    assert set_id == published.held[published.sheets[0].name].id
+    assert payload.model_dump(exclude_none=True) == {"start_time": dt.time(21, 0)}
+
+
+def test_a_set_with_no_other_start_is_left_alone(published, monkeypatch) -> None:
+    monkeypatch.setattr(sp_mod, "read_tracks_from_sheet", lambda *_a: _tracks(""))
+
+    assert sp_mod.correct_start_times(MagicMock(), ss=published.ss, calendar=None) == []
+
+
+def test_one_failure_does_not_stop_the_rest(published) -> None:
+    published.ss.publish_social.side_effect = [
+        RuntimeError("SwingStation 500"),
+        UploadResult(None, False, []),
+        UploadResult(None, False, []),
+    ]
+
+    fixes = sp_mod.correct_start_times(
+        MagicMock(), ss=published.ss, calendar=None, apply=True
+    )
+
+    assert [(f.applied, bool(f.error)) for f in fixes] == [(False, True), (True, False)]
+    published.api.record_set_publishing.assert_called_once()
