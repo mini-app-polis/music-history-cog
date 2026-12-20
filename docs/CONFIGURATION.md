@@ -115,7 +115,7 @@ newest sets the API holds without a SwingStation link: at most
 SwingStation's 10-uploads-a-day limit stops it for the day. Without the key,
 SwingStation is skipped (logged, not a failure).
 
-A set's venue is its SwingStation event, found by name. A venue SwingStation
+A set's venue is its SwingStation event, found by name. Venue, event and calendar location names are first resolved through the API's alias list (`GET /v1/venues/aliases`), so a set file's "GNDC" finds SwingStation's "Grand National Dance Championship", a new event takes the full name, and a location is looked up in Places by the name it stands for. Without the list (the API cannot be read), names are used as written. A venue SwingStation
 does not have yet is created from the `GOOGLE_CALENDAR_ID` event the set falls
 in: the city and country of that event's location, read from a US address
 or, when the location is only a place's name (as a place picked from Maps

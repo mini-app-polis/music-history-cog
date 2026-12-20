@@ -773,6 +773,46 @@ def test_a_venue_spelled_without_spaces_uses_swingstations_event(
     assert (upload.event_id, upload.new_event) == ("ev-madjam", None)
 
 
+def test_a_venues_alias_finds_swingstations_event_by_its_full_name(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    swingstation: FakeSwingStation,
+    handler,
+) -> None:
+    from mini_app_polis.swingstation import SwingStationEvent
+
+    api.venue_aliases = [("MADjam", "Mid Atlantic Dance Jam")]
+    swingstation.events_listed = [
+        SwingStationEvent("ev-full", "Mid Atlantic Dance Jam", "convention", "", "US")
+    ]
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)  # "MADjam"
+
+    handler(_event())
+
+    [upload] = swingstation.uploads
+    assert (upload.event_id, upload.new_event) == ("ev-full", None)
+
+
+def test_unreadable_aliases_leave_names_as_written(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    swingstation: FakeSwingStation,
+    handler,
+) -> None:
+    api.venue_aliases = [("MADjam", "Mid Atlantic Dance Jam")]
+    api.fail("GET /v1/venues/aliases", 503, times=5)
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
+
+    handler(_event())
+
+    [upload] = swingstation.uploads
+    assert upload.event_id == "ev-madjam"
+
+
 def test_swingstation_stats_are_stored_when_due_and_reported(
     google: FakeGoogle,
     api: FakeApi,
