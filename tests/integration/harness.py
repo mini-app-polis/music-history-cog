@@ -658,7 +658,12 @@ class FakeCalendar:
         self.events = list(events)
 
     def list_events(self, start, end, *, query=None) -> list:  # noqa: ARG002
-        return [e for e in self.events if e.start < end and e.end > start]
+        def at(when):  # an all-day event's dates, as the day's start
+            if isinstance(when, dt.datetime):
+                return when
+            return dt.datetime.combine(when, dt.time(0), start.tzinfo)
+
+        return [e for e in self.events if at(e.start) < end and at(e.end) > start]
 
 
 class FakeSwingStation:

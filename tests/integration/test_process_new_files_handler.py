@@ -646,7 +646,7 @@ def test_a_venue_swingstation_lacks_is_skipped_and_named(
     assert "SWINGSTATION_NEW_EVENTS" in description
 
 
-def test_a_set_without_play_times_is_placed_by_its_days_calendar_event(
+def test_a_set_without_play_times_is_placed_by_its_days_dj_booking(
     google: FakeGoogle,
     api: FakeApi,
     spotify: FakeSpotify,
@@ -670,6 +670,7 @@ def test_a_set_without_play_times_is_placed_by_its_days_calendar_event(
                 start=dt.datetime.combine(day, dt.time(20), zone),
                 end=dt.datetime.combine(day, dt.time(20, 30), zone),
                 all_day=False,
+                location="1 Main St, Minneapolis, MN 55401, USA",
             ),
             CalendarEvent(
                 id="dj",
@@ -695,6 +696,60 @@ def test_a_set_without_play_times_is_placed_by_its_days_calendar_event(
     assert upload.new_event.type == "local event"
     assert upload.start_time.isoformat() == "20:30:00"
     assert "swingstation_unmapped_venue" not in api.reports()[0]["description"]
+
+
+def test_a_set_out_of_town_starts_at_the_venues_local_time(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    swingstation: FakeSwingStation,
+    handler,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import datetime as dt
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from mini_app_polis.google.calendar import CalendarEvent, CalendarFacade
+    from mini_app_polis.google.places import PlacesFacade
+
+    day = dt.date(2025, 10, 4)
+    central = ZoneInfo("America/Chicago")
+    hotel = "Hyatt Regency Dulles"
+    calendar = FakeCalendar(
+        [
+            CalendarEvent(
+                id="weekend",
+                summary="Staff - MADjam",
+                start=day,
+                end=day + dt.timedelta(days=3),
+                all_day=True,
+                location=hotel,
+            ),
+            CalendarEvent(
+                id="dj",
+                summary="Deejaying",
+                start=dt.datetime.combine(day, dt.time(21), central),
+                end=dt.datetime.combine(day, dt.time(23), central),
+                all_day=False,
+            ),
+        ]
+    )
+    answer = SimpleNamespace(
+        city="Herndon", region="VA", country="US", time_zone="America/New_York"
+    )
+    places = SimpleNamespace(address=lambda _query: answer)
+    monkeypatch.setattr(CalendarFacade, "from_env", classmethod(lambda _cls: calendar))
+    monkeypatch.setattr(PlacesFacade, "from_env", classmethod(lambda _cls: places))
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)  # no play times
+
+    handler(_event())
+
+    [upload] = swingstation.uploads
+    assert upload.event_id == "ev-madjam"
+    assert upload.start_time.isoformat() == "22:00:00"  # 9 PM Central, in Virginia
+    assert api.set_named(SET_NAME)["start_time"] == "22:00:00"
 
 
 def test_swingstation_stats_are_stored_when_due_and_reported(
