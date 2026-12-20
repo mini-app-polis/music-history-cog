@@ -143,6 +143,8 @@ def test_the_venue_is_the_event(monkeypatch) -> None:
     )
 
     assert sp_mod.event_for(" tc rebels", events) == ("e1", None)
+    assert sp_mod.event_for("TCRebels", events) == ("e1", None)
+    assert sp_mod.event_for("T.C. Rebels!", events) == ("e1", None)
     assert sp_mod.event_for("New Social", events) == (
         None,
         NewEvent("New Social", "Minneapolis", "US", "local event"),
