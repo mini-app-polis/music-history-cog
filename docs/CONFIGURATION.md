@@ -84,8 +84,8 @@ The repair pass gives every set played on or after `TIDAL_BACKFILL_FROM`
 after `SPOTIFY_BACKFILL_FROM` (default 1990-01-01) its Spotify playlist, under
 `REPAIR_MAX_PER_RUN`; a backfilled playlist never feeds a radio playlist. A set
 none of whose tracks match is skipped without taking a slot
-(`repairs_unmatched`), at most `REPAIR_MAX_SKIPS_PER_RUN` (default 5) per
-service a sweep.
+(`repairs_unmatched`), and the pass goes on to the sets after it: however many
+there are, they never stop the backfill.
 
 TIDAL is independent of Spotify: its failures count as `tidal_failed`, and a
 refused token as `tidal_token_expired` (reported once per run, with the

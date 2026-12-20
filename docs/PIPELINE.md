@@ -141,8 +141,8 @@ stored:
   left over count in `repairs_pending`.
 - **No match:** a set none of whose tracks Spotify (or TIDAL) matches gets no
   playlist and stays owed. It is skipped without taking a slot and counted in
-  `repairs_unmatched`; at most `REPAIR_MAX_SKIPS_PER_RUN` (5) per service are
-  skipped a sweep.
+  `repairs_unmatched`, and the pass goes on: unmatched sets never stop the
+  sets after them from being repaired.
 
 ## ingest-live-history
 

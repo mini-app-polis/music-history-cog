@@ -48,10 +48,6 @@ TIDAL_BACKFILL_FROM = dt.date.fromisoformat(
 )
 # The three dates are settings in the Doppler vault; an empty one keeps the
 # default here.
-# A set none of whose tracks Spotify (or TIDAL) can match gets no playlist,
-# so it stays owed: it is skipped without taking a repair slot, at most this
-# many a run for each service, so a run of them never stalls the backfill.
-REPAIR_MAX_SKIPS_PER_RUN = int(os.getenv("REPAIR_MAX_SKIPS_PER_RUN", "5"))
 TIDAL_REPAIR_MAX_PER_RUN = int(os.getenv("TIDAL_REPAIR_MAX_PER_RUN", "3"))
 
 # SwingStation (swingstation_publish.py): sets played on or after
@@ -110,7 +106,6 @@ def effective_settings() -> dict[str, object]:
         "REPAIR_MAX_PER_RUN": REPAIR_MAX_PER_RUN,
         "SPOTIFY_BACKFILL_FROM": SPOTIFY_BACKFILL_FROM.isoformat(),
         "TIDAL_BACKFILL_FROM": TIDAL_BACKFILL_FROM.isoformat(),
-        "REPAIR_MAX_SKIPS_PER_RUN": REPAIR_MAX_SKIPS_PER_RUN,
         "TIDAL_REPAIR_MAX_PER_RUN": TIDAL_REPAIR_MAX_PER_RUN,
         "SWINGSTATION_BACKFILL_FROM": SWINGSTATION_BACKFILL_FROM.isoformat(),
         "SWINGSTATION_MAX_PER_RUN": SWINGSTATION_MAX_PER_RUN,
