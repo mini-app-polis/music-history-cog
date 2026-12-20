@@ -99,21 +99,35 @@ def _located(start: dt.datetime, end: dt.datetime, location: str | None):
 SITN = "1850 Iglehart Ave, St Paul, MN 55104, USA"
 
 
-def test_without_play_times_the_days_one_located_event_gives_the_start() -> None:
+def test_without_play_times_the_days_dj_booking_gives_the_start() -> None:
     calendar = MagicMock()
     calendar.list_events.return_value = [
-        _event(_at(10), _at(10, 30)),  # teaching: no location
+        _event(_at(10), _at(10, 30)),  # teaching
         _located(_at(10, 30), _at(13), SITN),
     ]
     assert sp_mod.start_time(None, calendar, DAY, _tracks("", "")) == dt.time(10, 30)
 
 
-def test_without_play_times_two_located_events_give_no_start() -> None:
+def test_without_play_times_several_bookings_start_at_the_first() -> None:
     calendar = MagicMock()
     calendar.list_events.return_value = [
-        _located(_at(10, 30), _at(13), SITN),
-        _located(_at(20), _at(23), SITN),
+        _located(_at(22), _at(23, 59), None),
+        _located(_at(11), _at(11, 30), None),
     ]
+    assert sp_mod.start_time(None, calendar, DAY, _tracks("")) == dt.time(11, 0)
+
+
+def test_without_play_times_and_no_booking_the_start_is_17() -> None:
+    calendar = MagicMock()
+    teaching = CalendarEvent(
+        id="t",
+        summary="Teaching",
+        start=_at(20),
+        end=_at(21),
+        all_day=False,
+        location=SITN,
+    )
+    calendar.list_events.return_value = [teaching]
     assert sp_mod.start_time(None, calendar, DAY, _tracks("")) == dt.time(17, 0)
 
 
@@ -235,12 +249,26 @@ def test_without_play_times_the_days_one_located_event_places_the_set() -> None:
     }
 
 
-def test_without_play_times_two_located_events_place_nothing() -> None:
+def test_without_play_times_the_first_placeable_booking_places_the_set() -> None:
     calendar = MagicMock()
     calendar.list_events.return_value = [
-        _located(_at(10, 30), _at(13), SITN),
-        _located(_at(20), _at(23), MORRISTOWN),
+        _located(_at(11), _at(11, 30), "Hyatt Regency Dulles"),  # no lookup here
+        _located(_at(22), _at(23, 59), MORRISTOWN),
     ]
+    assert sp_mod.calendar_place(calendar, DAY, [])["city"] == "Morristown"
+
+
+def test_without_play_times_a_located_event_that_is_not_a_booking_is_not_used() -> None:
+    calendar = MagicMock()
+    teaching = CalendarEvent(
+        id="t",
+        summary="Teaching",
+        start=_at(20),
+        end=_at(21),
+        all_day=False,
+        location=SITN,
+    )
+    calendar.list_events.return_value = [teaching]
     assert sp_mod.calendar_place(calendar, DAY, []) is None
 
 

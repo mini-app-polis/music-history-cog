@@ -19,16 +19,16 @@ For each set:
   country), else a new event from the calendar: the city and country of the
   location of the event the set falls in (read from the address, or looked
   up by the place's name with Google's Places API) (a timed event its play times
-  overlap, or, for a set with no play times, the day's one timed event with a
-  location; else an all-day event on its date), a convention when that event
-  spans days. A venue none of these place is skipped and named in the run
+  overlap, or, for a set with no play times, the day's first DJ booking whose
+  location can be placed; else an all-day event on its date), a convention
+  when that event spans days. A venue none of these place is skipped and named in the run
   report, and does not take one of the run's publishing slots; so is a set
   none of whose tracks Spotify can match, since there is no playlist to
   publish.
 - **Start time.** The set's own start time the API holds, else the start of
   the calendar event its tracks' play times overlap (for a set with no play
-  times, the day's one timed event with a location), else its first track's
-  play time, else 17:00.
+  times, the start of the day's first DJ booking: one set a day, however many
+  bookings), else its first track's play time, else 17:00.
 - **Publish.** A dry run first, then the upload; the playlist, start time and
   SwingStation set are recorded with the set in the API.
 
@@ -116,16 +116,20 @@ def play_times(tracks: list[dict]) -> list[dt.time]:
     return [t.play_time for t in build_ingest_tracks(tracks) if t.play_time]
 
 
-def only_located_timed(events: list[Any]) -> Any | None:
-    """The one timed event with a location among ``events``, or None when
-    there are none or several.
+def dj_bookings(events: list[Any]) -> list[Any]:
+    """The day's DJ bookings among ``events``, earliest first: its timed
+    events whose title contains
+    :data:`~music_history_cog.config.SWINGSTATION_DJ_EVENT_WORD`.
 
-    What a set with no play times falls in: on a local dance's day that is
-    the DJ booking, the only timed event given a venue. With two, there is
-    nothing to choose between them by, so neither is guessed.
+    What a set with no play times falls in. The site keeps one set a day, so
+    a day of several bookings (a convention's daytime and late-night slots)
+    is still one set: it starts at the first.
     """
-    located = [e for e in events if not e.all_day and e.location and e.location.strip()]
-    return located[0] if len(located) == 1 else None
+    word = config.SWINGSTATION_DJ_EVENT_WORD.casefold()
+    found = [
+        e for e in events if not e.all_day and word in (e.summary or "").casefold()
+    ]
+    return sorted(found, key=lambda e: e.start)
 
 
 def calendar_start(
@@ -135,20 +139,22 @@ def calendar_start(
 
     With several, the one that overlaps most. All-day events are ignored;
     no overlapping event is no answer. A set with no play times (most set
-    files have none) takes the start of the day's one timed event with a
-    location (:func:`only_located_timed`).
+    files have none) takes the start of the day's first DJ booking
+    (:func:`dj_bookings`).
     """
     if calendar is None:
         return None
     zone = ZoneInfo(config.TIMEZONE)
     if not times:
         day_start = dt.datetime.combine(set_date, dt.time(0), zone)
-        only = only_located_timed(
+        bookings = dj_bookings(
             calendar.list_events(day_start, day_start + dt.timedelta(days=1))
         )
-        if only is None:
+        if not bookings:
             return None
-        return only.start.astimezone(zone).time().replace(second=0, microsecond=0)
+        return (
+            bookings[0].start.astimezone(zone).time().replace(second=0, microsecond=0)
+        )
     first = dt.datetime.combine(set_date, min(times), zone)
     last = dt.datetime.combine(set_date, max(times), zone)
     if last <= first:
@@ -345,7 +351,7 @@ def calendar_place(
 
     The event is a timed one the set's play times overlap, when its location
     can be placed (:func:`place_of`) (for a set with no play times, the day's
-    one timed event with a location, :func:`only_located_timed`), else an
+    first DJ booking whose location can, :func:`dj_bookings`), else an
     all-day event on the set's date whose location can: a convention's whole weekend is usually one all-day
     event, and its location is the hotel. An all-day event of more than one
     day is a convention; anything else is a local event.
@@ -369,9 +375,8 @@ def calendar_place(
             if found is not None:
                 return {"city": found[0], "country": found[1], "type": "local event"}
     else:
-        only = only_located_timed(events)
-        if only is not None:
-            found = place_of(only.location, places, cache)
+        for event in dj_bookings(events):
+            found = place_of(event.location, places, cache)
             if found is not None:
                 return {"city": found[0], "country": found[1], "type": "local event"}
     for event in events:

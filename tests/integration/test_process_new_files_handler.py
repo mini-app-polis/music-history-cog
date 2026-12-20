@@ -646,7 +646,7 @@ def test_a_venue_swingstation_lacks_is_skipped_and_named(
     assert "SWINGSTATION_NEW_EVENTS" in description
 
 
-def test_a_set_without_play_times_is_placed_by_its_days_calendar_event(
+def test_a_set_without_play_times_is_placed_by_its_days_dj_booking(
     google: FakeGoogle,
     api: FakeApi,
     spotify: FakeSpotify,
@@ -670,6 +670,7 @@ def test_a_set_without_play_times_is_placed_by_its_days_calendar_event(
                 start=dt.datetime.combine(day, dt.time(20), zone),
                 end=dt.datetime.combine(day, dt.time(20, 30), zone),
                 all_day=False,
+                location="1 Main St, Minneapolis, MN 55401, USA",
             ),
             CalendarEvent(
                 id="dj",

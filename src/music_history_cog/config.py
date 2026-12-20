@@ -82,6 +82,11 @@ SWINGSTATION_STATS_EVERY_HOURS = float(os.getenv("SWINGSTATION_STATS_EVERY_HOURS
 SWINGSTATION_NEW_EVENTS: dict[str, dict[str, str]] = {
     "Swingle Bell Rock": {"city": "Morristown", "type": "convention"},
 }
+# A set with no play times (most set files have none) is matched to the day's
+# DJ bookings on the calendar: its timed events whose title contains this
+# word (case ignored), e.g. "Deejaying". One set a day: it starts at the first
+# booking, and its venue is the first booking's location that can be placed.
+SWINGSTATION_DJ_EVENT_WORD = "deejay"
 # At most this many such sets are skipped a run before the pass stops.
 SWINGSTATION_MAX_SKIPS_PER_RUN = int(os.getenv("SWINGSTATION_MAX_SKIPS_PER_RUN", "10"))
 
