@@ -665,6 +665,88 @@ def publish_sets(
     return result
 
 
+@dataclass
+class StartCorrection:
+    """A published set whose start time was the default and now is not."""
+
+    name: str
+    start: dt.time
+    #: Republished to SwingStation and recorded in the API (not a dry run).
+    applied: bool = False
+    #: What failed, when it did.
+    error: str | None = None
+
+
+def correct_start_times(
+    g: GoogleAPI,
+    *,
+    ss: SwingStationAPI,
+    calendar: Any,
+    places: Any | None = None,
+    aliases: VenueAliases | None = None,
+    apply: bool = False,
+) -> list[StartCorrection]:
+    """Published sets that went out at :data:`DEFAULT_START`, with the start
+    the calendar now gives them (:func:`start_time`, ignoring the held one).
+
+    With ``apply``, each is republished with ``replace`` (after a dry run),
+    which keeps its SwingStation set, likes and plays and does not count
+    against the daily upload limit, and its start time is recorded in the
+    API. Without it nothing changes. A set the calendar still has no start
+    for is left out; one set's failure is reported and the rest go on."""
+    names = aliases or VenueAliases()
+    if places is not None and len(names):
+        places = AliasedPlaces(places, names)
+    held = _held_sets()
+    sheets = recent_set_sheets(g, config.SWINGSTATION_BACKFILL_FROM)
+    events = ss.events()
+    looked_up: dict[str, Any] = {}
+    out: list[StartCorrection] = []
+    for sheet in sheets:
+        api_set = held.get(sheet.name)
+        if (
+            api_set is None
+            or not api_set.swingstation_set_id
+            or not api_set.spotify_playlist_id
+            or api_set.start_time not in (None, DEFAULT_START)
+        ):
+            continue
+        try:
+            tracks = read_tracks_from_sheet(g, sheet.sheet_id)
+            starts = start_time(
+                None, calendar, sheet.set_date, tracks, places=places, cache=looked_up
+            )
+        except Exception as exc:  # noqa: BLE001 - reported, the rest go on
+            out.append(StartCorrection(sheet.name, DEFAULT_START, error=str(exc)))
+            continue
+        if starts == DEFAULT_START:
+            continue
+        fix = StartCorrection(sheet.name, starts)
+        out.append(fix)
+        if not apply:
+            continue
+        event_id, _ = event_for(sheet.venue, events, names)
+        if event_id is None:
+            fix.error = f"venue {sheet.venue} has no SwingStation event"
+            continue
+        try:
+            social = SocialSet(
+                spotify_url=spotify_url(api_set.spotify_playlist_id),
+                date=sheet.set_date,
+                start_time=starts,
+                event_id=event_id,
+            )
+            ss.publish_social(social, replace=True, dry_run=True)
+            ss.publish_social(social, replace=True)
+            api_client().record_set_publishing(
+                api_set.id, SetPublishing(start_time=starts)
+            )
+            fix.applied = True
+        except Exception as exc:  # noqa: BLE001 - reported, the rest go on
+            fix.error = f"{type(exc).__name__}: {exc}"
+    return out
+
+
 # ── Stats ─────────────────────────────────────────────────────────────────
 
 _TOTALS = (
