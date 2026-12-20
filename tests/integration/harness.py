@@ -651,6 +651,16 @@ class FakeTidal:
         return "210011912"
 
 
+class FakeCalendar:
+    """``CalendarFacade`` as the flow uses it: the events on a day."""
+
+    def __init__(self, events: list) -> None:
+        self.events = list(events)
+
+    def list_events(self, start, end, *, query=None) -> list:  # noqa: ARG002
+        return [e for e in self.events if e.start < end and e.end > start]
+
+
 class FakeSwingStation:
     """``SwingStationAPI`` as the flow uses it: events and social uploads."""
 
