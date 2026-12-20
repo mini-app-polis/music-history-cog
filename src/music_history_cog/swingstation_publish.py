@@ -27,8 +27,9 @@ For each set:
   publish.
 - **Start time.** The set's own start time the API holds, else the start of
   the calendar event its tracks' play times overlap (for a set with no play
-  times, the start of the day's first DJ booking: one set a day, however many
-  bookings), else its first track's play time, else 17:00.
+  times, the start of the day's first DJ booking), as a local time where the
+  set was played (the venue's time zone, from its address with Google's
+  Places API), else its first track's play time, else 17:00.
 - **Publish.** A dry run first, then the upload; the playlist, start time and
   SwingStation set are recorded with the set in the API.
 
@@ -121,9 +122,9 @@ def dj_bookings(events: list[Any]) -> list[Any]:
     events whose title contains
     :data:`~music_history_cog.config.SWINGSTATION_DJ_EVENT_WORD`.
 
-    What a set with no play times falls in. The site keeps one set a day, so
-    a day of several bookings (a convention's daytime and late-night slots)
-    is still one set: it starts at the first.
+    What a set with no play times falls in. A day's set usually covers all
+    of its bookings (a convention's daytime and late-night slots), so it
+    starts at the first.
     """
     word = config.SWINGSTATION_DJ_EVENT_WORD.casefold()
     found = [
@@ -132,57 +133,85 @@ def dj_bookings(events: list[Any]) -> list[Any]:
     return sorted(found, key=lambda e: e.start)
 
 
+def _day_zone(
+    events: list[Any],
+    chosen: Any,
+    places: Any | None,
+    cache: dict[str, Any] | None,
+) -> ZoneInfo | None:
+    """The time zone of where the set was played, from the address: the
+    chosen event's location, else another booking's, else the day's all-day
+    event's (a convention's hotel). None when none can be looked up."""
+    candidates = [chosen, *dj_bookings(events), *(e for e in events if e.all_day)]
+    for event in candidates:
+        zone = zone_of(event.location, places, cache)
+        if zone is not None:
+            return zone
+    return None
+
+
 def calendar_start(
-    calendar: Any, set_date: dt.date, times: list[dt.time]
+    calendar: Any,
+    set_date: dt.date,
+    times: list[dt.time],
+    *,
+    places: Any | None = None,
+    cache: dict[str, Any] | None = None,
 ) -> dt.time | None:
-    """The start of the timed calendar event the set's play times overlap.
+    """The start of the timed calendar event the set's play times overlap,
+    as a local time where the set was played.
 
     With several, the one that overlaps most. All-day events are ignored;
     no overlapping event is no answer. A set with no play times (most set
     files have none) takes the start of the day's first DJ booking
-    (:func:`dj_bookings`).
+    (:func:`dj_bookings`). The time zone is the venue's, from its address
+    (:func:`_day_zone`), else :data:`~music_history_cog.config.TIMEZONE`.
     """
     if calendar is None:
         return None
     zone = ZoneInfo(config.TIMEZONE)
-    if not times:
-        day_start = dt.datetime.combine(set_date, dt.time(0), zone)
-        bookings = dj_bookings(
-            calendar.list_events(day_start, day_start + dt.timedelta(days=1))
-        )
-        if not bookings:
-            return None
-        return (
-            bookings[0].start.astimezone(zone).time().replace(second=0, microsecond=0)
-        )
-    first = dt.datetime.combine(set_date, min(times), zone)
-    last = dt.datetime.combine(set_date, max(times), zone)
-    if last <= first:
-        last = first + dt.timedelta(minutes=1)
     day_start = dt.datetime.combine(set_date, dt.time(0), zone)
-    best: tuple[float, dt.datetime] | None = None
-    for event in calendar.list_events(day_start, day_start + dt.timedelta(days=1)):
-        if event.all_day:
-            continue
-        overlap = (min(event.end, last) - max(event.start, first)).total_seconds()
-        if overlap > 0 and (best is None or overlap > best[0]):
-            best = (overlap, event.start)
-    return (
-        best[1].astimezone(zone).time().replace(second=0, microsecond=0)
-        if best
-        else None
-    )
+    events = calendar.list_events(day_start, day_start + dt.timedelta(days=1))
+    chosen: Any | None = None
+    if not times:
+        bookings = dj_bookings(events)
+        chosen = bookings[0] if bookings else None
+    else:
+        first = dt.datetime.combine(set_date, min(times), zone)
+        last = dt.datetime.combine(set_date, max(times), zone)
+        if last <= first:
+            last = first + dt.timedelta(minutes=1)
+        best = 0.0
+        for event in events:
+            if event.all_day:
+                continue
+            overlap = (min(event.end, last) - max(event.start, first)).total_seconds()
+            if overlap > best:
+                best, chosen = overlap, event
+    if chosen is None:
+        return None
+    local = _day_zone(events, chosen, places, cache) or zone
+    return chosen.start.astimezone(local).time().replace(second=0, microsecond=0)
 
 
 def start_time(
-    held: dt.time | None, calendar: Any, set_date: dt.date, tracks: list[dict]
+    held: dt.time | None,
+    calendar: Any,
+    set_date: dt.date,
+    tracks: list[dict],
+    *,
+    places: Any | None = None,
+    cache: dict[str, Any] | None = None,
 ) -> dt.time:
-    """The most specific start time there is (module docstring)."""
+    """The most specific start time there is (module docstring). ``places``
+    finds the venue's time zone from its address (:func:`calendar_start`)."""
     if held is not None:
         return held
     times = play_times(tracks)
     try:
-        from_calendar = calendar_start(calendar, set_date, times)
+        from_calendar = calendar_start(
+            calendar, set_date, times, places=places, cache=cache
+        )
     except Exception as exc:  # noqa: BLE001 - the calendar is one source of several
         log.warning("swingstation: calendar not read for %s: %s", set_date, exc)
         from_calendar = None
@@ -304,25 +333,18 @@ def city_from_location(location: str | None) -> str | None:
     return None
 
 
-def place_of(
+def lookup(
     location: str | None,
     places: Any | None,
-    cache: dict[str, tuple[str, str] | None] | None = None,
-) -> tuple[str, str] | None:
-    """``(city, country)`` for a calendar location, or None.
+    cache: dict[str, Any] | None = None,
+) -> Any | None:
+    """The Places answer for a calendar location (a
+    :class:`~mini_app_polis.google.places.PlaceAddress`), or None.
 
-    A US address in the location is read as it is. Otherwise the location
-    is looked up with ``places`` (a :class:`~mini_app_polis.google.PlacesFacade`):
-    Google Calendar keeps only the name of a place picked from Maps, so the
-    location is often just "Hyatt Regency Dulles". Lookups are kept in
-    ``cache``, one per location a run, and a failed one is no place.
+    Kept in ``cache``, one lookup per location a run; a failed lookup is no
+    answer.
     """
-    if not location or not location.strip():
-        return None
-    city = city_from_location(location)
-    if city:
-        return city, "US"
-    if places is None:
+    if places is None or not location or not location.strip():
         return None
     key = location.strip()
     if cache is not None and key in cache:
@@ -332,10 +354,48 @@ def place_of(
     except Exception as exc:  # noqa: BLE001 - the venue is reported as unmapped
         log.warning("swingstation: looking up %r failed: %s", key, exc)
         found = None
-    place = (found.city, found.country) if found is not None else None
     if cache is not None:
-        cache[key] = place
-    return place
+        cache[key] = found
+    return found
+
+
+def place_of(
+    location: str | None,
+    places: Any | None,
+    cache: dict[str, Any] | None = None,
+) -> tuple[str, str] | None:
+    """``(city, country)`` for a calendar location, or None.
+
+    A US address in the location is read as it is. Otherwise the location
+    is looked up with ``places`` (a :class:`~mini_app_polis.google.PlacesFacade`):
+    Google Calendar keeps only the name of a place picked from Maps, so the
+    location is often just "Hyatt Regency Dulles" (:func:`lookup`).
+    """
+    if not location or not location.strip():
+        return None
+    city = city_from_location(location)
+    if city:
+        return city, "US"
+    found = lookup(location, places, cache)
+    return (found.city, found.country) if found is not None else None
+
+
+def zone_of(
+    location: str | None,
+    places: Any | None,
+    cache: dict[str, Any] | None = None,
+) -> ZoneInfo | None:
+    """The time zone of a calendar location, from Places (:func:`lookup`),
+    or None. Looked up even for an address the city is read from, since an
+    address does not say its time zone."""
+    zone = getattr(lookup(location, places, cache), "time_zone", None)
+    if not zone:
+        return None
+    try:
+        return ZoneInfo(zone)
+    except (KeyError, ValueError):
+        log.warning("swingstation: unknown time zone %r for %r", zone, location)
+        return None
 
 
 def calendar_place(
@@ -344,7 +404,7 @@ def calendar_place(
     times: list[dt.time],
     *,
     places: Any | None = None,
-    cache: dict[str, tuple[str, str] | None] | None = None,
+    cache: dict[str, Any] | None = None,
 ) -> dict[str, str] | None:
     """The city, country and type of the calendar event the set falls in,
     for a venue SwingStation does not have, or None.
@@ -462,7 +522,7 @@ def publish_sets(
     skips_left = max(config.SWINGSTATION_MAX_SKIPS_PER_RUN, 0)
     attempts = 0
     reached = 0
-    looked_up: dict[str, tuple[str, str] | None] = {}
+    looked_up: dict[str, Any] = {}
 
     for sheet, api_set in owed:
         if attempts >= cap or shared_deadline_passed():
@@ -507,7 +567,14 @@ def publish_sets(
                 if skips_left <= 0:
                     break
                 continue
-            starts = start_time(api_set.start_time, calendar, sheet.set_date, tracks)
+            starts = start_time(
+                api_set.start_time,
+                calendar,
+                sheet.set_date,
+                tracks,
+                places=places,
+                cache=looked_up,
+            )
             social = SocialSet(
                 spotify_url=spotify_url(playlist_id),
                 date=sheet.set_date,

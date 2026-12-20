@@ -677,3 +677,67 @@ def test_a_lookup_outside_the_us_keeps_its_country(world) -> None:
     first = world.ss.publish_social.call_args_list[1].args[0]
     assert first.new_event == NewEvent("TC Rebels", "London", "GB", "convention")
     assert places.asked == ["Hilton London Heathrow"]  # once for both sets
+
+
+# ── the venue's time zone ─────────────────────────────────────────────────
+
+
+def _found(city: str, zone: str | None):
+    """A Places answer: what PlacesFacade.address returns, with a time zone."""
+    return SimpleNamespace(city=city, region=None, country="US", time_zone=zone)
+
+
+def test_a_convention_starts_at_the_hotels_local_time() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _all_day(11, 14, "Hyatt Regency Dulles"),
+        _located(_at(10), _at(10, 30), None),  # 11:00 in Virginia
+        _located(_at(22), _at(23, 59), None),
+    ]
+    places = _Places({"Hyatt Regency Dulles": _found("Herndon", "America/New_York")})
+    assert sp_mod.start_time(
+        None, calendar, DAY, _tracks(""), places=places, cache={}
+    ) == dt.time(11, 0)
+
+
+def test_a_us_address_is_still_looked_up_for_its_time_zone() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_located(_at(10, 30), _at(13), SITN)]
+    places = _Places({SITN: _found("Saint Paul", "America/Chicago")})
+    cache: dict = {}
+
+    assert sp_mod.start_time(
+        None, calendar, DAY, _tracks(""), places=places, cache=cache
+    ) == dt.time(10, 30)
+    assert sp_mod.calendar_place(calendar, DAY, [], places=places, cache=cache)
+    assert places.asked == [SITN]  # read from the address, looked up once
+
+
+def test_without_a_time_zone_the_start_is_central() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_located(_at(20), _at(23), SITN)]
+    places = _Places({SITN: _found("Saint Paul", None)})
+    assert sp_mod.start_time(
+        None, calendar, DAY, _tracks(""), places=places, cache={}
+    ) == dt.time(20, 0)
+    assert sp_mod.start_time(None, calendar, DAY, _tracks("")) == dt.time(20, 0)
+
+
+def test_an_unknown_or_failed_time_zone_is_none() -> None:
+    places = _Places(
+        {"Odd": _found("X", "Not/AZone"), "Down": RuntimeError("403"), "Old": None}
+    )
+    assert sp_mod.zone_of("Odd", places, {}) is None
+    assert sp_mod.zone_of("Down", places, {}) is None
+    assert sp_mod.zone_of("Old", places, {}) is None
+    assert sp_mod.zone_of("Odd", None, {}) is None
+    assert sp_mod.zone_of(None, places, {}) is None
+
+
+def test_a_set_with_play_times_starts_at_its_events_local_time() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_located(_at(20), _at(23), "Hotel Mountain")]
+    places = _Places({"Hotel Mountain": _found("Denver", "America/Denver")})
+    assert sp_mod.start_time(
+        None, calendar, DAY, _tracks("21:00"), places=places, cache={}
+    ) == dt.time(19, 0)

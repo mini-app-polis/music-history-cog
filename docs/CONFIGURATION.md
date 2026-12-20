@@ -142,8 +142,10 @@ the run report counts the plays, likes and followers when it takes one.
 
 A set's start time is the one the API holds, else the start of the
 `GOOGLE_CALENDAR_ID` event its tracks' play times overlap (for a set with no
-play times, the start of the day's first DJ booking: the site keeps one set
-a day, however many bookings), else its first
+play times, the start of the day's first DJ booking), in the venue's time
+zone (found from the event's address with the Places API: the booking's
+location, else the day's all-day event's; Central when none can be looked
+up), else its first
 track's play time, else 17:00.
 
 ---
