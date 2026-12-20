@@ -13,6 +13,7 @@ from harness import (
     API_KEY,
     SOURCE_FOLDER,
     FakeApi,
+    FakeCalendar,
     FakeGoogle,
     FakeSpotify,
     FakeSwingStation,
@@ -643,6 +644,57 @@ def test_a_venue_swingstation_lacks_is_skipped_and_named(
     description = api.reports()[0]["description"]
     assert "swingstation_unmapped_venue" in description
     assert "SWINGSTATION_NEW_EVENTS" in description
+
+
+def test_a_set_without_play_times_is_placed_by_its_days_calendar_event(
+    google: FakeGoogle,
+    api: FakeApi,
+    spotify: FakeSpotify,
+    swingstation: FakeSwingStation,
+    handler,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    from mini_app_polis.google.calendar import CalendarEvent, CalendarFacade
+    from mini_app_polis.google.places import PlacesFacade
+
+    zone = ZoneInfo("America/Chicago")
+    day = dt.date(2025, 10, 4)
+    calendar = FakeCalendar(
+        [
+            CalendarEvent(
+                id="teach",
+                summary="Teaching",
+                start=dt.datetime.combine(day, dt.time(20), zone),
+                end=dt.datetime.combine(day, dt.time(20, 30), zone),
+                all_day=False,
+            ),
+            CalendarEvent(
+                id="dj",
+                summary="Deejaying",
+                start=dt.datetime.combine(day, dt.time(20, 30), zone),
+                end=dt.datetime.combine(day, dt.time(23), zone),
+                all_day=False,
+                location="1850 Iglehart Ave, St Paul, MN 55104, USA",
+            ),
+        ]
+    )
+    monkeypatch.setattr(CalendarFacade, "from_env", classmethod(lambda _cls: calendar))
+    monkeypatch.setattr(PlacesFacade, "from_env", classmethod(lambda _cls: None))
+    swingstation.events_listed = []
+    spotify.catalog[("Bruno Mars", "Leave The Door Open")] = "spotify:track:1"
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)  # no play times
+
+    handler(_event())
+
+    [upload] = swingstation.uploads
+    assert upload.event_id is None
+    assert (upload.new_event.name, upload.new_event.city) == ("MADjam", "St Paul")
+    assert upload.new_event.type == "local event"
+    assert upload.start_time.isoformat() == "20:30:00"
+    assert "swingstation_unmapped_venue" not in api.reports()[0]["description"]
 
 
 def test_swingstation_stats_are_stored_when_due_and_reported(

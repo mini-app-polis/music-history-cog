@@ -121,7 +121,8 @@ in: the city and country of that event's location, read from a US address
 or, when the location is only a place's name (as a place picked from Maps
 is kept), looked up with Google's Places API as the service account (the
 Places API must be enabled in its project), from a timed event its play
-times overlap, else an all-day event on
+times overlap (for a set with no play times, as most set files are, the
+day's one timed event with a location), else an all-day event on
 its date; an all-day event of more than one day makes it a convention, else a
 local event. A venue the calendar cannot place (no event with a location,
 or one Places cannot find) needs an entry in `SWINGSTATION_NEW_EVENTS` (`config.py`):
@@ -138,7 +139,8 @@ the top songs) are also read and stored in the API every
 the run report counts the plays, likes and followers when it takes one.
 
 A set's start time is the one the API holds, else the start of the
-`GOOGLE_CALENDAR_ID` event its tracks' play times overlap, else its first
+`GOOGLE_CALENDAR_ID` event its tracks' play times overlap (for a set with no
+play times, the day's one timed event with a location), else its first
 track's play time, else 17:00.
 
 ---

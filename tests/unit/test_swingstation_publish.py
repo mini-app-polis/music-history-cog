@@ -85,6 +85,38 @@ def test_a_calendar_that_fails_is_one_source_lost() -> None:
     assert sp_mod.start_time(None, calendar, DAY, _tracks("21:00")) == dt.time(21)
 
 
+def _located(start: dt.datetime, end: dt.datetime, location: str | None):
+    return CalendarEvent(
+        id="l",
+        summary="Deejaying",
+        start=start,
+        end=end,
+        all_day=False,
+        location=location,
+    )
+
+
+SITN = "1850 Iglehart Ave, St Paul, MN 55104, USA"
+
+
+def test_without_play_times_the_days_one_located_event_gives_the_start() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _event(_at(10), _at(10, 30)),  # teaching: no location
+        _located(_at(10, 30), _at(13), SITN),
+    ]
+    assert sp_mod.start_time(None, calendar, DAY, _tracks("", "")) == dt.time(10, 30)
+
+
+def test_without_play_times_two_located_events_give_no_start() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _located(_at(10, 30), _at(13), SITN),
+        _located(_at(20), _at(23), SITN),
+    ]
+    assert sp_mod.start_time(None, calendar, DAY, _tracks("")) == dt.time(17, 0)
+
+
 # ── event ─────────────────────────────────────────────────────────────────
 
 
@@ -188,6 +220,54 @@ def test_no_event_with_a_placeable_location_places_nothing() -> None:
     calendar.list_events.return_value = [_all_day(11, 14, "Hyatt Regency Dulles")]
     assert sp_mod.calendar_place(calendar, DAY, [dt.time(21)]) is None
     assert sp_mod.calendar_place(None, DAY, [dt.time(21)]) is None
+
+
+def test_without_play_times_the_days_one_located_event_places_the_set() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _event(_at(20), _at(20, 30)),  # teaching: no location
+        _located(_at(20, 30), _at(23), SITN),
+    ]
+    assert sp_mod.calendar_place(calendar, DAY, []) == {
+        "city": "St Paul",
+        "country": "US",
+        "type": "local event",
+    }
+
+
+def test_without_play_times_two_located_events_place_nothing() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _located(_at(10, 30), _at(13), SITN),
+        _located(_at(20), _at(23), MORRISTOWN),
+    ]
+    assert sp_mod.calendar_place(calendar, DAY, []) is None
+
+
+def test_without_play_times_a_convention_still_places_by_its_all_day_event() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _all_day(11, 14, MORRISTOWN),
+        _event(_at(20), _at(23)),  # the set's own block, with no address
+    ]
+    assert sp_mod.calendar_place(calendar, DAY, [])["type"] == "convention"
+
+
+def test_without_play_times_a_named_venue_is_looked_up() -> None:
+    from mini_app_polis.google.places import PlaceAddress
+
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _located(_at(20, 30), _at(23), "The Historic Triune Masonic Temple")
+    ]
+    places = _Places(
+        {"The Historic Triune Masonic Temple": PlaceAddress("Saint Paul", "MN", "US")}
+    )
+    assert sp_mod.calendar_place(calendar, DAY, [], places=places, cache={}) == {
+        "city": "Saint Paul",
+        "country": "US",
+        "type": "local event",
+    }
 
 
 # ── the pass ──────────────────────────────────────────────────────────────
