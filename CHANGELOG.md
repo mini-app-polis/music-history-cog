@@ -1,3 +1,15 @@
+# [1.13.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.12.4...v1.13.0) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** build against the released miniapppolis-common-utils 9.29.0 ([df6789d](https://github.com/mini-app-polis/music-history-cog/commit/df6789d440fd532bc9494cd24cb8fa3ebd5043ba))
+
+
+### Features
+
+* **swingstation:** resolve venues, events and locations through the alias list ([9f9fffb](https://github.com/mini-app-polis/music-history-cog/commit/9f9fffbcc4c93f772fcf5c8ea62be48442897534))
+
 ## [1.12.4](https://github.com/mini-app-polis/music-history-cog/compare/v1.12.3...v1.12.4) (2026-12-20)
 
 
