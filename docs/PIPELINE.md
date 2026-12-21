@@ -90,9 +90,9 @@ retired once PostgreSQL is confirmed as the source of truth.
   again does not change it.
 
 **Columns** are found by their header, in any order: Title, Artist, Remix,
-Label, Comment, Genre, Length, BPM, Year, Play_Time. A row needs a title and
-an artist to count as a song; a set with none is left alone. Length is `M:SS`
-or `H:MM:SS`; for TIDAL matching, one of an hour or more with no seconds
+Label, Comment, Genre, Length, BPM, Year, Play Time (or `Play_Time`). A row
+needs a title and an artist to count as a song; a set with none is left alone.
+Play Time is 24-hour, `HH:MM` or `HH:MM:SS`. Length is `M:SS` or `H:MM:SS`; for TIDAL matching, one of an hour or more with no seconds
 (`3:13:00`) is read as `M:SS`, a spreadsheet having stored it as `H:MM`.
 
 ---
