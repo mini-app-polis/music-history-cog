@@ -148,6 +148,17 @@ location, else the day's all-day event's; Central when none can be looked
 up), else its first
 track's play time, else 17:00.
 
+Where the set was played is recorded in the API with its start time: the
+calendar event's location, the venue's city, region, country and time zone
+(from Places), and whether it was a convention or a local event, so nothing
+that needs them later looks them up again. A set whose event has no
+location that can be placed is published without one.
+
+`scripts/backfill_set_details.py` fills in sets published before either was
+recorded: those still at 17:00 get the calendar's start (republished with
+`replace`, which does not count against the daily upload limit) and those
+with no place get theirs. It lists what it found; `--apply` records it.
+
 ---
 
 ## Local-only flows
