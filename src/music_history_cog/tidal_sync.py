@@ -127,7 +127,11 @@ def _normalize(text: str) -> str:
 
 
 def parse_length(value: object) -> float | None:
-    """Seconds in a sheet length (``M:SS`` or ``H:MM:SS``), or None."""
+    """Seconds in a sheet length (``M:SS`` or ``H:MM:SS``), or None.
+
+    A length of an hour or more with no seconds is ``M:SS`` that a spreadsheet
+    stored as ``H:MM``: "3:13:00" is 3:13, not three hours.
+    """
     parts = str(value or "").strip().split(":")
     if len(parts) not in (2, 3):
         return None
@@ -135,6 +139,8 @@ def parse_length(value: object) -> float | None:
         numbers = [float(p) for p in parts]
     except ValueError:
         return None
+    if len(numbers) == 3 and numbers[0] >= 1 and numbers[2] == 0:
+        numbers.pop()
     seconds = 0.0
     for number in numbers:
         seconds = seconds * 60 + number

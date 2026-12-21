@@ -22,6 +22,8 @@ def _track(track_id: str, title: str, seconds: float | None = None) -> TidalTrac
     [
         ("4:02", 242.0),
         ("1:02:03", 3723.0),
+        ("0:03:13", 193.0),
+        ("3:13:00", 193.0),  # M:SS stored by a spreadsheet as H:MM
         (" 3:13 ", 193.0),
         ("", None),
         (None, None),

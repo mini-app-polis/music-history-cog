@@ -143,6 +143,9 @@ stored:
   playlist and stays owed. It is skipped without taking a slot and counted in
   `repairs_unmatched`, and the pass goes on: unmatched sets never stop the
   sets after them from being repaired.
+- **No songs:** a set whose sheet has no row with both a title and an artist is
+  owed nothing. It is passed over without taking a slot or being counted. A
+  sheet that cannot be read is a failed repair, not an empty set.
 
 ## ingest-live-history
 

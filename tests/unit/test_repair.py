@@ -10,6 +10,8 @@ import pytest
 
 from music_history_cog import config, repair
 
+SONGS = [{"title": "Adorn", "artist": "Miguel"}]
+
 
 @pytest.mark.parametrize(
     ("sheet", "expected"),
@@ -111,7 +113,7 @@ def _tidal_sheets(monkeypatch, *days: int) -> list:
     ]
     monkeypatch.setattr(repair, "recent_set_sheets", lambda *_a: sheets)
     monkeypatch.setattr(repair, "api_base_url", lambda: "")
-    monkeypatch.setattr(repair, "read_tracks_from_sheet", lambda *_a: [])
+    monkeypatch.setattr(repair, "read_tracks_from_sheet", lambda *_a, **_k: SONGS)
     monkeypatch.setattr(repair, "shared_deadline_passed", lambda: False)
     return sheets
 
@@ -207,7 +209,7 @@ def _old_and_new(monkeypatch) -> list:
     ]
     monkeypatch.setattr(repair, "recent_set_sheets", lambda *_a: sheets)
     monkeypatch.setattr(repair, "api_base_url", lambda: "")
-    monkeypatch.setattr(repair, "read_tracks_from_sheet", lambda *_a: [])
+    monkeypatch.setattr(repair, "read_tracks_from_sheet", lambda *_a, **_k: SONGS)
     monkeypatch.setattr(repair, "shared_deadline_passed", lambda: False)
     monkeypatch.setattr(repair, "fetch_all_playlists", lambda _sp: [])
     return sheets
@@ -293,7 +295,7 @@ def test_unmatched_sets_never_stop_the_pass(monkeypatch) -> None:
     _tidal_sheets(monkeypatch, 1, 2, 3, 4)
     td = MagicMock()
     td.owned_playlists.return_value = []
-    # Every set but the oldest matches nothing: an empty set, test sheets.
+    # Every set but the oldest matches nothing: sets of dancers' names, say.
     monkeypatch.setattr(
         repair,
         "sync_set_to_tidal",
@@ -313,6 +315,57 @@ def test_unmatched_sets_never_stop_the_pass(monkeypatch) -> None:
     ]
     assert result.tidal_published == ["2026-10-01 Social"]
     assert result.pending == 0
+
+
+# ── Sets with no songs ───────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [[], [{"title": "", "artist": ""}], [{"title": "Adorn", "artist": ""}]],
+    ids=["empty", "blank row", "no artist"],
+)
+def test_a_set_with_no_songs_is_owed_nothing(monkeypatch, rows) -> None:
+    _tidal_sheets(monkeypatch, 4)
+    monkeypatch.setattr(repair, "read_tracks_from_sheet", lambda *_a, **_k: rows)
+    monkeypatch.setattr(repair, "api_base_url", lambda: "https://api.test")
+    monkeypatch.setattr(repair, "_ingested_names", lambda _since: set())
+    monkeypatch.setattr(repair, "fetch_all_playlists", lambda _sp: [])
+    client, spotify, tidal = MagicMock(), MagicMock(), MagicMock()
+    monkeypatch.setattr(repair, "api_client", lambda: client)
+    monkeypatch.setattr(repair, "sync_set_to_spotify", spotify)
+    monkeypatch.setattr(repair, "sync_set_to_tidal", tidal)
+    td = MagicMock()
+    td.owned_playlists.return_value = []
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=MagicMock(), td=td, on=dt.date(2026, 10, 5)
+    )
+
+    assert result == repair.RepairResult()
+    client.ingest.assert_not_called()
+    spotify.assert_not_called()
+    tidal.assert_not_called()
+
+
+def test_a_sheet_that_cannot_be_read_is_a_failure_not_an_empty_set(
+    monkeypatch,
+) -> None:
+    _tidal_sheets(monkeypatch, 4)
+
+    def unreadable(*_a, **_k):
+        raise RuntimeError("403")
+
+    monkeypatch.setattr(repair, "read_tracks_from_sheet", unreadable)
+    td = MagicMock()
+    td.owned_playlists.return_value = []
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+    )
+
+    assert result.failed == [("2026-10-04 Social", "tidal playlist: 403")]
+    assert result.unmatched == []
 
 
 # ── Spotify refusing the app ─────────────────────────────────────────────

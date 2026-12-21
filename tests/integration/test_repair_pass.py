@@ -207,14 +207,17 @@ def test_repairs_are_capped_per_run_newest_first(
 def test_sets_that_match_nothing_never_stop_the_backfill(
     google: FakeGoogle, api: FakeApi, catalog: FakeSpotify, handler
 ) -> None:
-    # Six sets that can never get a playlist, newer than one that can: empty
-    # sets and test sheets, more than any per-run limit would let past.
+    # Six sets that can never get a playlist, newer than one that can: sets of
+    # dancers' names, more than any per-run limit would let past.
     drive = google.drive
-    empty = "Label,Title,Remix,Artist,Comment,Genre,Length,BPM,Year\n"
+    routines = (
+        "Label,Title,Remix,Artist,Comment,Genre,Length,BPM,Year\n"
+        ",A Leader & A Follower,,ProAm,,,,,\n"
+    )
     for n in range(300, 306):
         name = _name(n, f"Test {n}")
         drive.add_sheet(
-            drive.ensure_folder(DJ_SETS_FOLDER, name[:4]), f"{name}.csv", empty
+            drive.ensure_folder(DJ_SETS_FOLDER, name[:4]), f"{name}.csv", routines
         )
     older = _name(400, "Old Event")
     _imported_earlier(google, older)
@@ -223,6 +226,37 @@ def test_sets_that_match_nothing_never_stop_the_backfill(
 
     assert catalog.find_playlist_by_name(older) is not None
     assert "6 repairs unmatched" in api.reports()[0]["description"]
+
+
+def test_empty_sets_are_neither_errors_nor_counted(
+    google: FakeGoogle,
+    api: FakeApi,
+    catalog: FakeSpotify,
+    tidal_catalog: FakeTidal,
+    handler,
+) -> None:
+    """A set that exists with no songs in it, recent or old, is left alone."""
+    drive = google.drive
+    header = "Label,Title,Remix,Artist,Comment,Genre,Length,BPM,Year\n"
+    names = [_name(4, "The Dancing Fools"), _name(300, "Choreo Camp")]
+    for name in names:
+        drive.add_sheet(
+            drive.ensure_folder(DJ_SETS_FOLDER, name[:4]), f"{name}.csv", header
+        )
+    real = _name(400, "Old Event")
+    _imported_earlier(google, real)
+
+    handler(_event())
+
+    assert api.bodies("/v1/ingest") == []
+    for name in names:
+        assert catalog.find_playlist_by_name(name) is None
+        assert tidal_catalog.find_playlist_by_name(name) is None
+    assert catalog.find_playlist_by_name(real) is not None
+    assert api.severities() == ["SUCCESS"]
+    description = api.reports()[0]["description"]
+    assert "unmatched" not in description
+    assert "repair_failed" not in description
 
 
 def test_a_failed_repair_warns_by_name_and_is_tried_again(
@@ -443,6 +477,26 @@ def test_an_expired_tidal_token_in_the_backfill_is_reported_once(
     assert description.count("tidal_token_expired") == 1
     assert "/v1/tidal/authorize" in description
     assert api.bodies("/v1/tidal/playlists") == []
+
+
+def test_lengths_stored_as_hours_still_match_on_tidal(
+    google: FakeGoogle, api: FakeApi, tidal_catalog: FakeTidal, handler
+) -> None:
+    """2022-11-19 DCSX Saturday: every 3:13 in its sheet reads 3:13:00."""
+    name = _name(3, "DCSX Saturday")
+    drive = google.drive
+    drive.add_sheet(
+        drive.ensure_folder(DJ_SETS_FOLDER, name[:4]),
+        f"{name}.csv",
+        SET_CSV.replace("4:02", "4:02:00").replace("3:13", "3:13:00"),
+    )
+    api.has_set(name, name[:10], name[11:])
+
+    handler(_event())
+
+    playlist = tidal_catalog.find_playlist_by_name(name)
+    assert playlist is not None
+    assert tidal_catalog.playlists[playlist.id]["tracks"] == ["t-leave", "t-adorn"]
 
 
 # ── The daily re-match ────────────────────────────────────────────────────
