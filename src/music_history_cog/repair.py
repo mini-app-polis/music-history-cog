@@ -19,7 +19,8 @@ The playlist checks reach back to
 so this pass is also the playlists' backfill, TIDAL's under a per-run cap of
 its own. A playlist made for a set older than the lookback never feeds a radio
 playlist, nor does any TIDAL one: those are old sets. A set none of whose
-tracks match gets no playlist; it is skipped without taking a slot.
+tracks match gets no playlist; it is skipped without taking a slot. A set
+with no songs in its sheet is owed nothing: it is passed over uncounted.
 
 Whatever is missing is redone from the sheet, newest set first, at most
 :data:`~music_history_cog.config.REPAIR_MAX_PER_RUN` jobs per run so a backlog
@@ -35,6 +36,7 @@ by hand is rebuilt.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
@@ -58,6 +60,12 @@ log = logger_mod.get_logger()
 
 SHEET_MIME = "application/vnd.google-apps.spreadsheet"
 FOLDER_MIME = "application/vnd.google-apps.folder"
+
+#: A set's name: its date, a number when the day had more than one set
+#: ("2022-03-25-01 Warmup", "2022-03-25-02 Social"), then its venue, then any
+#: detail after a spaced dash ("2027-01-15 MADjam - Novice Finals"). The detail
+#: tells the day's sets apart and is not part of the venue.
+SET_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:-\d{2})?\s+(\S.*?)(?:\s+[-–—]\s+\S.*)?$")
 
 #: Largest page GET /v1/sets serves.
 _SETS_PAGE = 200
@@ -105,12 +113,12 @@ def set_name(sheet_name: str) -> str:
 
 
 def _parse_set_name(name: str) -> tuple[dt.date, str] | None:
-    """``(date, venue)`` from "YYYY-MM-DD Venue", or None."""
-    date_part, _, venue = name.partition(" ")
-    if not venue.strip():
+    """``(date, venue)`` from a set's name (:data:`SET_NAME`), or None."""
+    match = SET_NAME.match(name.strip())
+    if not match:
         return None
     try:
-        return dt.date.fromisoformat(date_part), venue.strip()
+        return dt.date.fromisoformat(match.group(1)), match.group(2)
     except ValueError:
         return None
 
@@ -156,17 +164,27 @@ def _ingested_names(since: dt.date) -> set[str]:
         offset += _SETS_PAGE
 
 
-def _ingest(g: GoogleAPI, sheet: SetSheet) -> None:
-    """Send one set to the API from its sheet. Raises on any failure."""
-    tracks = read_tracks_from_sheet(g, sheet.sheet_id)
+def _songs(g: GoogleAPI, sheet: SetSheet) -> list[dict[str, Any]]:
+    """The sheet's rows, or [] when none has both a title and an artist.
+
+    Raises when the sheet cannot be read, so that is never taken for a set
+    with no songs.
+    """
+    rows = read_tracks_from_sheet(g, sheet.sheet_id, strict=True)
+    if any(row.get("title") and row.get("artist") for row in rows):
+        return rows
+    log.info("repair: %s has no songs; nothing to do", sheet.name)
+    return []
+
+
+def _ingest(sheet: SetSheet, tracks: list[dict[str, Any]]) -> None:
+    """Send one set to the API. Raises on any failure."""
     payload = build_ingest_payload(
         set_date=sheet.set_date.isoformat(),
         venue=sheet.venue,
         source_file=sheet.name,
         tracks=tracks,
     )
-    if not payload.tracks:
-        raise ValueError("the sheet has no tracks to send")
     api_client().ingest(payload)
 
 
@@ -183,9 +201,9 @@ def _work(
 
     A playlist job that matched no track made no playlist and did nothing:
     the set stays owed, so it is skipped without taking a slot, and the pass
-    goes on to the next. However many such sets there are (an empty set, a
-    routines set of dancers' names, a test sheet), they never stall the jobs
-    after them; the cap and the run's deadline are what end a pass. The jobs
+    goes on to the next. A set with no songs is passed over the same way, and
+    is not counted either. However many such sets there are, they never stall
+    the jobs after them; the cap and the run's deadline are what end a pass. The jobs
     not reached count as pending.
     """
     done = 0
@@ -203,11 +221,15 @@ def _work(
             return
         log.info("repair: %s for %s", job, sheet.name)
         if job == "ingest":
-            done += 1
             try:
-                _ingest(g, sheet)
+                tracks = _songs(g, sheet)
+                if not tracks:
+                    continue
+                _ingest(sheet, tracks)
+                done += 1
                 result.ingested.append(sheet.name)
             except Exception as exc:
+                done += 1
                 log.error("repair: ingest failed for %s: %s", sheet.name, exc)
                 result.failed.append((sheet.name, f"ingest: {exc}"))
             continue
@@ -217,7 +239,9 @@ def _work(
                 result.pending += 1
                 continue
             try:
-                tracks = read_tracks_from_sheet(g, sheet.sheet_id)
+                tracks = _songs(g, sheet)
+                if not tracks:
+                    continue
                 assert td is not None  # TIDAL jobs are only owed with a client
                 tidal = sync_set_to_tidal(td, sheet.name, tracks, feed_radio=False)
             except Exception as exc:
@@ -244,7 +268,9 @@ def _work(
             result.pending += 1
             continue
         try:
-            tracks = read_tracks_from_sheet(g, sheet.sheet_id)
+            tracks = _songs(g, sheet)
+            if not tracks:
+                continue
             outcome = sync_set_to_spotify(
                 sp, sheet.name, tracks, feed_radio=sheet.name in recent
             )

@@ -76,6 +76,14 @@ def test_read_tracks_from_sheet_returns_nothing_rather_than_raising(g):
     assert ingest.read_tracks_from_sheet(g, "ssid") == []
 
 
+def test_a_strict_read_raises_when_the_sheet_cannot_be_read():
+    with pytest.raises(RuntimeError, match="403"):
+        ingest.read_tracks_from_sheet(
+            _sheet(error=RuntimeError("403")), "ssid", strict=True
+        )
+    assert ingest.read_tracks_from_sheet(_sheet(values=[]), "ssid", strict=True) == []
+
+
 def test_read_tracks_from_sheet_numbers_rows_and_pads_short_ones():
     g = _sheet(
         values=[

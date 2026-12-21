@@ -8,11 +8,14 @@ from mini_app_polis.music import build_ingest_tracks
 log = logger_mod.get_logger()
 
 
-def read_tracks_from_sheet(g: GoogleAPI, spreadsheet_id: str) -> list[dict[str, Any]]:
+def read_tracks_from_sheet(
+    g: GoogleAPI, spreadsheet_id: str, *, strict: bool = False
+) -> list[dict[str, Any]]:
     """Read raw track rows from a Google Sheet.
 
     Returns a list of raw row dicts (strings) keyed by known columns.
-    Returns [] if sheet is empty or unreadable.
+    Returns [] if sheet is empty or unreadable; with ``strict``, an
+    unreadable sheet raises instead, so [] means empty.
     """
     try:
         meta = g.sheets.get_metadata(spreadsheet_id, fields="sheets(properties(title))")
@@ -26,6 +29,8 @@ def read_tracks_from_sheet(g: GoogleAPI, spreadsheet_id: str) -> list[dict[str, 
             return []
         values = g.sheets.read_values(spreadsheet_id, f"{title}!A:Z")
     except Exception as e:
+        if strict:
+            raise
         log.warning(f"⚠️ Unreadable sheet {spreadsheet_id}: {e}")
         return []
 

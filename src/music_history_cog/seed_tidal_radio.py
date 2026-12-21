@@ -19,18 +19,15 @@ Dry run (logs the plan, changes nothing), then apply::
 from __future__ import annotations
 
 import argparse
-import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from mini_app_polis import logger as logger_mod
 
+from .repair import SET_NAME
 from .tidal_sync import RADIO_LIMIT, get_tidal_client, radio_playlist_id
 
 log = logger_mod.get_logger()
-
-#: A set playlist's name: the set's date first.
-SET_NAME = re.compile(r"^\d{4}-\d{2}-\d{2} ")
 
 
 @dataclass
