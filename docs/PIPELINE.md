@@ -82,7 +82,10 @@ trigger that arrives after its files were already handled finds nothing.
         is deleted so it is rebuilt.
      3. **Ingest** to `POST /v1/ingest`, using the date and venue from the
         filename (`YYYY-MM-DD Venue.csv`, or `YYYY-MM-DD-01 Venue.csv` and
-        `-02` for a day with more than one set).
+        `-02` for a day with more than one set). Text after a spaced dash
+        (`YYYY-MM-DD Venue - Novice Finals.csv`) is a detail of the set, not
+        part of its venue; it stays in the set's `source_file` and in its
+        playlists' names.
      4. **Archive** the CSV into the year's `Archive` folder.
      5. **Spotify:** the set's own playlist; if that playlist was newly
         created, its tracks also go on the radio playlist.

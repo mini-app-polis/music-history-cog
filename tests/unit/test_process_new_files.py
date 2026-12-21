@@ -611,6 +611,12 @@ def test_extract_date_and_venue_reads_a_days_second_set():
     )
 
 
+def test_extract_date_and_venue_leaves_out_the_detail():
+    assert process_new_files._extract_date_and_venue(
+        "2027-01-15 MADjam - Novice Finals"
+    ) == ("2027-01-15", "MADjam")
+
+
 def test_extract_date_and_venue_returns_none_when_no_date():
     date, venue = process_new_files._extract_date_and_venue("No Date")
     assert date is None

@@ -525,7 +525,8 @@ def _extract_date_and_venue(
     Extract date and venue from a base filename.
     Returns (date_str, venue_str) or (None, None) if no match.
     e.g. "2024-01-15 MADjam" → ("2024-01-15", "MADjam"), and the same for
-    "2024-01-15-02 MADjam", the day's second set.
+    "2024-01-15-02 MADjam", the day's second set, and for
+    "2024-01-15 MADjam - Novice Finals".
     """
     match = SET_NAME.match(base_name.strip())
     if not match:

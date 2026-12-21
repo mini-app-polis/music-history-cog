@@ -62,8 +62,10 @@ SHEET_MIME = "application/vnd.google-apps.spreadsheet"
 FOLDER_MIME = "application/vnd.google-apps.folder"
 
 #: A set's name: its date, a number when the day had more than one set
-#: ("2022-03-25-01 Warmup", "2022-03-25-02 Social"), then its venue.
-SET_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:-\d{2})?\s+(\S.*)$")
+#: ("2022-03-25-01 Warmup", "2022-03-25-02 Social"), then its venue, then any
+#: detail after a spaced dash ("2027-01-15 MADjam - Novice Finals"). The detail
+#: tells the day's sets apart and is not part of the venue.
+SET_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:-\d{2})?\s+(\S.*?)(?:\s+[-–—]\s+\S.*)?$")
 
 #: Largest page GET /v1/sets serves.
 _SETS_PAGE = 200

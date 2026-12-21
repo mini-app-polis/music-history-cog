@@ -287,6 +287,23 @@ def test_two_sets_on_one_day_each_get_their_own(
         assert tidal_catalog.find_playlist_by_name(name) is not None
 
 
+def test_sets_told_apart_by_a_detail_share_their_venue(
+    google: FakeGoogle, api: FakeApi, catalog: FakeSpotify, handler
+) -> None:
+    """Two new files for one event and day, each with its own detail."""
+    day = _days_ago(1).isoformat()
+    names = [f"{day} MADjam - Novice Finals", f"{day} MADjam - Open Finals"]
+    for name in names:
+        google.drive.add_file(SOURCE_FOLDER, f"{name}.csv", SET_CSV)
+
+    handler(_event())
+
+    sent = {b["source_file"]: b["venue"] for b in api.bodies("/v1/ingest")}
+    assert sent == dict.fromkeys(names, "MADjam")
+    for name in names:
+        assert catalog.find_playlist_by_name(name) is not None
+
+
 def test_a_failed_repair_warns_by_name_and_is_tried_again(
     google: FakeGoogle, api: FakeApi, handler
 ) -> None:
