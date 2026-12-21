@@ -43,6 +43,7 @@ from zoneinfo import ZoneInfo
 from mini_app_polis import logger as logger_mod
 from mini_app_polis.environment import api_base_url
 from mini_app_polis.google import GoogleAPI
+from mini_app_polis.spotify import rate_limited_until
 from mini_app_polis.tidal import TidalTokenExpired
 
 import music_history_cog.config as config
@@ -237,15 +238,27 @@ def _work(
             continue
 
         assert sp is not None  # playlist jobs are only owed with a client
+        if rate_limited_until() is not None:
+            # Spotify refuses the app: every job would fail without a
+            # request. Owed again next run, as the cap leaves them.
+            result.pending += 1
+            continue
         try:
             tracks = read_tracks_from_sheet(g, sheet.sheet_id)
             outcome = sync_set_to_spotify(
                 sp, sheet.name, tracks, feed_radio=sheet.name in recent
             )
         except Exception as exc:
+            if rate_limited_until() is not None:
+                result.pending += 1
+                continue
             done += 1
             log.error("repair: playlist failed for %s: %s", sheet.name, exc)
             result.failed.append((sheet.name, f"playlist: {exc}"))
+            continue
+        if not outcome.ok and rate_limited_until() is not None:
+            # The limit began during this job; not a failure of the set.
+            result.pending += 1
             continue
         if outcome.ok and not outcome.created and not outcome.token_expired:
             result.unmatched.append(sheet.name)
@@ -310,8 +323,12 @@ def repair_recent_sets(
                 and s.name not in playlists
             ]
         except Exception as exc:
-            log.error("repair: could not list the Spotify playlists: %s", exc)
-            result.failed.append(("spotify playlists", f"listing: {exc}"))
+            if rate_limited_until() is not None:
+                # Reported once by the flow as spotify_rate_limited.
+                log.warning("repair: Spotify playlists not listed: %s", exc)
+            else:
+                log.error("repair: could not list the Spotify playlists: %s", exc)
+                result.failed.append(("spotify playlists", f"listing: {exc}"))
 
     # Newest set first; for one set, its ingest before its playlist.
     owed.sort(key=lambda job: (job[0].set_date, job[0].name, job[1] == "ingest"))

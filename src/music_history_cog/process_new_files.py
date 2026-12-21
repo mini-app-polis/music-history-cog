@@ -1,9 +1,11 @@
+import datetime as dt
 import os
 import re
 import tempfile
 from dataclasses import dataclass, field
 from time import monotonic
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from mini_app_polis import logger as logger_mod
 from mini_app_polis.deadline import RunDeadlineReached, without_run_deadline
@@ -11,7 +13,7 @@ from mini_app_polis.environment import api_base_url, env_var_name, is_production
 from mini_app_polis.google import GoogleAPI
 from mini_app_polis.google.calendar import CalendarFacade
 from mini_app_polis.lambda_worker import RunOutOfTime
-from mini_app_polis.spotify import SpotifyTokenExpired
+from mini_app_polis.spotify import SpotifyTokenExpired, rate_limited_until
 from mini_app_polis.swingstation import SwingStationAPI, missing_swingstation_key
 from mini_app_polis.tidal import TidalAPI, TidalTokenExpired
 
@@ -74,6 +76,10 @@ class CsvPipelineStats:
     #: after it is skipped rather than counted in spotify_failed, because
     #: none of them can work until the token is renewed.
     spotify_token_expired: bool = False
+    #: When Spotify's refusal of the app ends (epoch seconds), if it refused
+    #: this run. Like an expired token, every Spotify step after it is
+    #: skipped; unlike one, nobody needs to act, so it is a note, not an issue.
+    spotify_rate_limited_until: float | None = None
     #: TIDAL's counterparts, kept apart from Spotify's: either service can
     #: fail, or be switched off, without touching the other.
     tidal_failed: int = 0
@@ -756,6 +762,26 @@ def _sync_set_to_spotify(
             stats.spotify_failed += 1
 
 
+def _spotify_rate_limited(stats: CsvPipelineStats) -> bool:
+    """Whether Spotify refuses the app now; records when the refusal ends."""
+    until = rate_limited_until()
+    if until is None:
+        return False
+    if stats.spotify_rate_limited_until is None:
+        get_prefect_logger().warning(
+            "⚠️ Spotify rate limit until %s — Spotify steps skipped this run",
+            _local_time(until),
+        )
+    stats.spotify_rate_limited_until = until
+    return True
+
+
+def _local_time(epoch: float) -> str:
+    """``epoch`` as a time of day where the sets are played, e.g. 12:34 CST."""
+    when = dt.datetime.fromtimestamp(epoch, ZoneInfo(config.TIMEZONE))
+    return when.strftime("%H:%M %Z")
+
+
 def _record_token_expired(stats: CsvPipelineStats | None) -> None:
     """Note that Spotify refused the refresh token, logging it once per run."""
     if stats is not None and stats.spotify_token_expired:
@@ -1240,6 +1266,8 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
             except Exception:
                 # Anything else surfaces in the steps below, as before.
                 pass
+    if sp is not None and _spotify_rate_limited(stats):
+        sp = None
 
     # Finish what earlier runs left undone: recent sets missing from the
     # API or without their playlist (repair.py). Before the snapshot, so a
@@ -1262,6 +1290,10 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
     stats.repairs_unmatched = len(repair.unmatched)
     if shared_deadline_passed():
         stats.stopped_at_deadline = True
+    # A limit that began in the repair pass leaves the re-match, SwingStation
+    # and the snapshot alone too: each would only be refused.
+    if sp is not None and _spotify_rate_limited(stats):
+        sp = None
 
     # The daily re-match, before SwingStation: a set it refills is
     # republished there with replace.
@@ -1349,6 +1381,11 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         report.count("swingstation_no_playlist", len(stats.swingstation_no_playlist))
     if stats.swingstation_daily_limit:
         report.note("swingstation_daily_limit")
+    if stats.spotify_rate_limited_until is not None:
+        report.note(
+            "spotify_rate_limited",
+            f"until {_local_time(stats.spotify_rate_limited_until)}",
+        )
     for key, value in (stats.swingstation_totals or {}).items():
         report.count(f"swingstation_{key}", value)
     if stats.repairs_pending:

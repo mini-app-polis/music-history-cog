@@ -89,6 +89,27 @@ def test_fetch_all_playlists_propagates_client_errors() -> None:
         ss.fetch_all_playlists(sp)
 
 
+def test_fetch_all_playlists_lists_through_the_facade_when_it_can() -> None:
+    """SpotifyAPI.list_playlists keeps the deadline and rate-limit rules."""
+    client = SimpleNamespace(current_user_playlists=MagicMock())
+    sp = SimpleNamespace(
+        client=client,
+        list_playlists=MagicMock(return_value=[{"id": "1"}, {"id": "2"}]),
+    )
+    assert [p["id"] for p in ss.fetch_all_playlists(sp)] == ["1", "2"]
+    client.current_user_playlists.assert_not_called()
+
+
+def test_fetch_all_playlists_lets_a_rate_limit_through() -> None:
+    from mini_app_polis.spotify import SpotifyRateLimited
+
+    sp = SimpleNamespace(
+        list_playlists=MagicMock(side_effect=SpotifyRateLimited(9e12, "listing")),
+    )
+    with pytest.raises(SpotifyRateLimited):
+        ss.fetch_all_playlists(sp)
+
+
 def test_push_playlists_to_api_skips_when_kaiano_base_url_missing(
     monkeypatch, caplog
 ) -> None:
