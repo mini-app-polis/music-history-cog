@@ -85,7 +85,8 @@ after `SPOTIFY_BACKFILL_FROM` (default 1990-01-01) its Spotify playlist, under
 `REPAIR_MAX_PER_RUN`; a backfilled playlist never feeds a radio playlist. A set
 none of whose tracks match is skipped without taking a slot
 (`repairs_unmatched`), and the pass goes on to the sets after it: however many
-there are, they never stop the backfill.
+there are, they never stop the backfill. A set with no songs in its sheet is
+passed over uncounted.
 
 TIDAL is independent of Spotify: its failures count as `tidal_failed`, and a
 refused token as `tidal_token_expired` (reported once per run, with the

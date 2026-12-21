@@ -63,6 +63,40 @@ retired once PostgreSQL is confirmed as the source of truth.
 
 ---
 
+## Naming a set's file
+
+`YYYY-MM-DD[-NN] Venue[ - Detail].csv`
+
+| File | Date | Venue | Use |
+|------|------|-------|-----|
+| `2027-01-15 MADjam.csv` | 2027-01-15 | MADjam | One set that day |
+| `2027-01-15-01 MADjam.csv`, `2027-01-15-02 MADjam.csv` | 2027-01-15 | MADjam | Several sets, numbered in order |
+| `2027-01-15 MADjam - Novice Finals.csv` | 2027-01-15 | MADjam | A set with a detail of its own |
+| `2027-01-15-02 MADjam - Novice Finals.csv` | 2027-01-15 | MADjam | Both |
+
+- **Date:** `YYYY-MM-DD`, then a space. A name with an underscore there
+  (`2027-01-15_MADjam.csv`) gets a sheet but is not sent to the API, and the
+  run warns (`bad_filename_in_file`).
+- **Number:** two digits (`-01`, not `-1`).
+- **Detail:** whatever follows the first dash with a space on both sides, so
+  `Tri-State Swing` is all venue. It is not part of the venue; the site shows
+  it beside the venue.
+- **The whole name, without `.csv`, is the set's identity:** its sheet, its
+  `source_file` in the API and its playlists all carry it exactly as written.
+  Two sets on one day need different names (a second file of the same name is
+  a `possible_duplicate_`), and a set renamed in one place only is no longer
+  matched to its playlists.
+- The API keeps the venue a set was first ingested with; sending the set
+  again does not change it.
+
+**Columns** are found by their header, in any order: Title, Artist, Remix,
+Label, Comment, Genre, Length, BPM, Year, Play_Time. A row needs a title and
+an artist to count as a song; a set with none is left alone. Length is `M:SS`
+or `H:MM:SS`; for TIDAL matching, one of an hour or more with no seconds
+(`3:13:00`) is read as `M:SS`, a spreadsheet having stored it as `H:MM`.
+
+---
+
 ## process-new-files, one sweep
 
 A sweep handles whatever is in the drop zone (`CSV_SOURCE_FOLDER_ID`), so a
@@ -81,11 +115,7 @@ trigger that arrives after its files were already handled finds nothing.
      2. Upload as a Google Sheet in the year folder. That year's summary sheet
         is deleted so it is rebuilt.
      3. **Ingest** to `POST /v1/ingest`, using the date and venue from the
-        filename (`YYYY-MM-DD Venue.csv`, or `YYYY-MM-DD-01 Venue.csv` and
-        `-02` for a day with more than one set). Text after a spaced dash
-        (`YYYY-MM-DD Venue - Novice Finals.csv`) is a detail of the set, not
-        part of its venue; it stays in the set's `source_file` and in its
-        playlists' names.
+        filename ([Naming a set's file](#naming-a-sets-file)).
      4. **Archive** the CSV into the year's `Archive` folder.
      5. **Spotify:** the set's own playlist; if that playlist was newly
         created, its tracks also go on the radio playlist.

@@ -58,7 +58,7 @@ optional `request`.
 ## Inputs
 
 - **Source location**: Google Drive folder (`CSV_SOURCE_FOLDER_ID`) — drop zone for files to process.
-- **File format**: CSVs with filenames starting with a four-digit year (e.g. `2024-01-15_My_Set.csv`). Non-CSV files that start with a year are moved into the year folder without conversion.
+- **File format**: CSVs named for the set, date first: `2027-01-15 MADjam.csv`. A day with several sets can number them (`2027-01-15-01 MADjam.csv`) or describe them (`2027-01-15 MADjam - Novice Finals.csv`); [docs/PIPELINE.md](docs/PIPELINE.md#naming-a-sets-file) has the rules. Non-CSV files that start with a year are moved into the year folder without conversion.
 - **Live history**: the VirtualDJ history folder (`VDJ_HISTORY_FOLDER_ID`).
 - **Origin**: Files are placed in the folders by your Drive workflow; **watcher-cog** asks the API to enqueue a run when new files appear.
 
