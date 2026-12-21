@@ -334,16 +334,25 @@ def test_a_rate_limited_listing_is_not_a_failure(monkeypatch) -> None:
     _old_and_new(monkeypatch)
     monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
     _limited(monkeypatch)
+    sp = MagicMock()
+    listed: list[object] = []
+    synced: list[str] = []
 
-    def refused(_sp):
+    def refused(client):
+        listed.append(client)
         raise RuntimeError("Spotify rate limit while listing playlists")
 
     monkeypatch.setattr(repair, "fetch_all_playlists", refused)
-
-    result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+    monkeypatch.setattr(
+        repair, "sync_set_to_spotify", lambda _sp, name, *_a, **_k: synced.append(name)
     )
 
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=sp, on=dt.date(2026, 10, 5)
+    )
+
+    assert listed == [sp]
+    assert synced == []
     assert result.failed == []
     assert result.published == []
 
