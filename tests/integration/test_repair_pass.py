@@ -520,9 +520,8 @@ def test_a_spotify_rate_limit_skips_spotify_and_tidal_carries_on(
 ) -> None:
     """Spotify answers the playlist listing with Retry-After: 10090.
 
-    The run used to sleep on it until the function timed out, and every
-    redelivery did the same. Now it leaves Spotify alone for the run,
-    repairs TIDAL, and says when Spotify will take requests again.
+    The run does not wait that out: it leaves Spotify alone for the rest of
+    the run, repairs TIDAL, and says when Spotify will take requests again.
     """
     from mini_app_polis.spotify import SpotifyRateLimited
     from mini_app_polis.spotify import spotify as spotify_mod
