@@ -653,16 +653,12 @@ wheels = [
 
 [[package]]
 name = "miniapppolis-common-utils"
-version = "9.30.0"
-source = { registry = "https://pypi.org/simple" }
+version = "7.9.1"
+source = { git = "https://github.com/mini-app-polis/common-python-utils?branch=dev#660f01756875d5433201ffdb9670e76dbd17e30d" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
     { name = "pyyaml" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/83/65/0db0a32f11c7255b1bf48b3c8b0e622ad316af2fa57374c180c5df77bd3c/miniapppolis_common_utils-9.30.0.tar.gz", hash = "sha256:82049f6ee1901185d8133f6233f2f105406889eefda468349070189a5243d0a9", size = 571677, upload-time = "2026-12-21T00:03:56.46Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c4/56/48712ee01a5674ff2487f7a14dc445521c5eee23148007535e500d16d7aa/miniapppolis_common_utils-9.30.0-py3-none-any.whl", hash = "sha256:c2c30c53a808626d876055df491cc26f048f1f72399f792ad3a27d136e97a794", size = 292962, upload-time = "2026-12-21T00:03:54.946Z" },
 ]
 
 [package.optional-dependencies]
@@ -697,7 +693,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "miniapppolis-common-utils", extras = ["google", "spotify"], specifier = ">=9.30.0,<10" },
+    { name = "miniapppolis-common-utils", extras = ["google", "spotify"], git = "https://github.com/mini-app-polis/common-python-utils?branch=dev" },
     { name = "pydantic", specifier = ">=2.6,<3.0" },
     { name = "pytz" },
     { name = "sentry-sdk" },

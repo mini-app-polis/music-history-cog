@@ -505,3 +505,72 @@ def test_outside_its_hour_the_rematch_does_not_run(
     handler(_event())
 
     assert spotify.playlists["pl-old"]["uris"] == [LEAVE]
+
+
+# ── Spotify refusing the app ─────────────────────────────────────────────
+
+
+def test_a_spotify_rate_limit_skips_spotify_and_tidal_carries_on(
+    google: FakeGoogle,
+    api: FakeApi,
+    catalog: FakeSpotify,
+    tidal_catalog: FakeTidal,
+    handler,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spotify answers the playlist listing with Retry-After: 10090.
+
+    The run used to sleep on it until the function timed out, and every
+    redelivery did the same. Now it leaves Spotify alone for the run,
+    repairs TIDAL, and says when Spotify will take requests again.
+    """
+    from mini_app_polis.spotify import SpotifyRateLimited
+    from mini_app_polis.spotify import spotify as spotify_mod
+
+    name = _name(3, "TC Rebels")
+    _imported_earlier(google, name, in_api=api)
+    monkeypatch.setattr(spotify_mod, "_rate_limited_until", 0.0)
+
+    def refused(**_kw):
+        until = spotify_mod._record_rate_limit(10_090)
+        raise SpotifyRateLimited(until, "listing playlists")
+
+    catalog.client.current_user_playlists = refused
+
+    result = handler(_event())
+
+    assert result == {"batchItemFailures": []}
+    assert catalog.find_playlist_by_name(name) is None
+    assert tidal_catalog.find_playlist_by_name(name) is not None
+    assert api.bodies("/v1/spotify/playlists") == []  # no snapshot attempted
+    [report] = api.reports()
+    assert api.severities() == ["SUCCESS"]
+    assert "spotify_rate_limited" in report["description"]
+    assert "tidal playlist (repaired)" in report["description"]
+
+
+def test_a_known_spotify_rate_limit_asks_spotify_nothing(
+    google: FakeGoogle,
+    api: FakeApi,
+    catalog: FakeSpotify,
+    tidal_catalog: FakeTidal,
+    handler,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A warm container still holds the limit from its last run."""
+    import time
+
+    from mini_app_polis.spotify import spotify as spotify_mod
+
+    _imported_earlier(google, _name(3, "TC Rebels"), in_api=api)
+    monkeypatch.setattr(spotify_mod, "_rate_limited_until", time.time() + 3_600)
+    listed: list[int] = []
+    catalog.client.current_user_playlists = lambda **_kw: listed.append(1)
+
+    handler(_event())
+
+    assert listed == []
+    assert api.severities() == ["SUCCESS"]
+    [report] = api.reports()
+    assert "spotify_rate_limited" in report["description"]
+    assert "tidal playlist (repaired)" in report["description"]

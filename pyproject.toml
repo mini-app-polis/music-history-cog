@@ -94,3 +94,6 @@ quote-style = "double"
 # minor is a fleet sweep: bump this everywhere, then re-lock, in commits of
 # their own.
 required-version = ">=0.13.0,<0.14"
+
+[tool.uv.sources]
+miniapppolis-common-utils = { git = "https://github.com/mini-app-polis/common-python-utils", branch = "dev" }

@@ -313,3 +313,101 @@ def test_unmatched_sets_never_stop_the_pass(monkeypatch) -> None:
     ]
     assert result.tidal_published == ["2026-10-01 Social"]
     assert result.pending == 0
+
+
+# ── Spotify refusing the app ─────────────────────────────────────────────
+
+
+def _limited(monkeypatch, *, from_call: int = 0) -> list[int]:
+    """Spotify refuses the app from the ``from_call``-th check on."""
+    checks = [0]
+
+    def until():
+        checks[0] += 1
+        return 9e12 if checks[0] > from_call else None
+
+    monkeypatch.setattr(repair, "rate_limited_until", until)
+    return checks
+
+
+def test_a_rate_limited_listing_is_not_a_failure(monkeypatch) -> None:
+    _old_and_new(monkeypatch)
+    monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
+    _limited(monkeypatch)
+
+    def refused(_sp):
+        raise RuntimeError("Spotify rate limit while listing playlists")
+
+    monkeypatch.setattr(repair, "fetch_all_playlists", refused)
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+    )
+
+    assert result.failed == []
+    assert result.published == []
+
+
+def test_no_playlist_job_runs_while_rate_limited(monkeypatch) -> None:
+    _old_and_new(monkeypatch)
+    monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
+    _limited(monkeypatch)
+    synced: list[str] = []
+    monkeypatch.setattr(
+        repair, "sync_set_to_spotify", lambda _sp, name, *_a, **_k: synced.append(name)
+    )
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+    )
+
+    assert synced == []
+    assert result.pending == 2
+    assert result.failed == []
+
+
+def test_a_limit_that_starts_mid_pass_leaves_the_rest_pending(monkeypatch) -> None:
+    from music_history_cog.spotify_sync import SyncOutcome
+
+    _old_and_new(monkeypatch)
+    monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
+    # Free for the listing and the first job's start; refused after it.
+    _limited(monkeypatch, from_call=1)
+    synced: list[str] = []
+
+    def fake_sync(_sp, name, *_a, **_k):
+        synced.append(name)
+        return SyncOutcome.failure(RuntimeError("Spotify rate limit"))
+
+    monkeypatch.setattr(repair, "sync_set_to_spotify", fake_sync)
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+    )
+
+    assert synced == ["2026-10-04 Social"]
+    assert result.failed == []
+    assert result.pending == 2
+
+
+def test_tidal_carries_on_while_spotify_is_rate_limited(monkeypatch) -> None:
+    from music_history_cog.tidal_sync import TidalOutcome
+
+    _old_and_new(monkeypatch)
+    monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
+    monkeypatch.setattr(repair.config, "TIDAL_BACKFILL_FROM", dt.date(1990, 1, 1))
+    _limited(monkeypatch)
+    td = MagicMock()
+    td.owned_playlists.return_value = []
+    monkeypatch.setattr(
+        repair,
+        "sync_set_to_tidal",
+        lambda _td, _name, *_a, **_k: TidalOutcome(True, created=True),
+    )
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), sp=MagicMock(), td=td, on=dt.date(2026, 10, 5)
+    )
+
+    assert result.tidal_published == ["2026-10-04 Social", "2018-05-01 Social"]
+    assert result.failed == []

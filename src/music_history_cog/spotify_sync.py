@@ -157,12 +157,18 @@ def _normalize_playlist_item(p: dict) -> dict:
 def fetch_all_playlists(sp: Any) -> list[dict]:
     """Fetch all playlists visible to the account.
 
-    Pages ``current_user_playlists`` on the underlying spotipy client.
-    ``SpotifyAPI`` has no playlist-listing wrapper method, so this goes to
-    the client directly.
+    Through ``SpotifyAPI.list_playlists`` where the client has it, so the
+    listing keeps the run deadline and the rate-limit rules: a long
+    ``Retry-After`` raises ``SpotifyRateLimited`` instead of sleeping the
+    run into its timeout. Otherwise pages ``current_user_playlists`` on the
+    underlying spotipy client.
 
     Expected return shape is a list of raw Spotify playlist dicts.
     """
+    list_playlists = getattr(sp, "list_playlists", None)
+    if callable(list_playlists):
+        return list(list_playlists())
+
     client = _first_attr(sp, ["client", "spotify", "sp", "_client", "_sp"])
     if client is None:
         return []
