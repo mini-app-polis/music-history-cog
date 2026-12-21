@@ -1,3 +1,15 @@
+# [1.16.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.15.2...v1.16.0) (2026-12-21)
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.31.2 ([02d66d1](https://github.com/mini-app-polis/music-history-cog/commit/02d66d15b322e35eef1aec8cf1069d2cef08840c))
+* **repair:** leave sets with no songs alone, and match TIDAL on lengths stored as hours ([a2caa24](https://github.com/mini-app-polis/music-history-cog/commit/a2caa2456bfc06d1302ee64775d184983ab1d25f))
+* **repair:** read a day's -01 and -02 sets as sets of that day ([a87adf8](https://github.com/mini-app-polis/music-history-cog/commit/a87adf86b9afce6e132e1959f2cf97fc0709805a))
+
+### Features
+
+* read text after a spaced dash in a set's name as a detail, not its venue ([b45cc72](https://github.com/mini-app-polis/music-history-cog/commit/b45cc728c2141389399ebe762b4f9eab91d89b5a))
+
 ## [1.15.2](https://github.com/mini-app-polis/music-history-cog/compare/v1.15.1...v1.15.2) (2026-12-21)
 
 ### Bug Fixes
