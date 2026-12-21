@@ -38,7 +38,8 @@ def read_tracks_from_sheet(
         return []
 
     header = ["" if h is None else str(h).strip() for h in values[0]]
-    header_canon = [h.strip().lower() for h in header]
+    # "Play Time" and "Play_Time" are one column.
+    header_canon = ["_".join(h.lower().replace("_", " ").split()) for h in header]
 
     columns = [
         "label",

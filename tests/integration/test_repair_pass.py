@@ -304,6 +304,24 @@ def test_sets_told_apart_by_a_detail_share_their_venue(
         assert catalog.find_playlist_by_name(name) is not None
 
 
+def test_play_times_reach_the_api_from_a_play_time_column(
+    google: FakeGoogle, api: FakeApi, handler
+) -> None:
+    """The header the set files from VirtualDJ carry: "Play Time"."""
+    name = _name(3, "MADjam")
+    drive = google.drive
+    drive.add_sheet(
+        drive.ensure_folder(DJ_SETS_FOLDER, name[:4]),
+        f"{name}.csv",
+        "Title,Artist,Length,Play Time\nAdorn,Miguel,3:13,21:04\n",
+    )
+
+    handler(_event())
+
+    [body] = api.bodies("/v1/ingest")
+    assert [t["play_time"] for t in body["tracks"]] == ["21:04:00"]
+
+
 def test_a_failed_repair_warns_by_name_and_is_tried_again(
     google: FakeGoogle, api: FakeApi, handler
 ) -> None:

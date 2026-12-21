@@ -84,6 +84,15 @@ def test_a_strict_read_raises_when_the_sheet_cannot_be_read():
     assert ingest.read_tracks_from_sheet(_sheet(values=[]), "ssid", strict=True) == []
 
 
+@pytest.mark.parametrize("header", ["Play Time", "Play_Time", " play  time "])
+def test_the_play_time_column_is_read_however_it_is_headed(header):
+    g = _sheet(values=[["Title", "Artist", header], ["Song", "Artist", "21:04"]])
+
+    [track] = ingest.read_tracks_from_sheet(g, "ssid")
+
+    assert track["play_time"] == "21:04"
+
+
 def test_read_tracks_from_sheet_numbers_rows_and_pads_short_ones():
     g = _sheet(
         values=[
