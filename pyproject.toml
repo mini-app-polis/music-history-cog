@@ -6,7 +6,7 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.14"
 dependencies = [
-    "miniapppolis-common-utils[google,spotify]>=9.30.0,<10",
+    "miniapppolis-common-utils[google,spotify]>=9.31.0,<10",
     # Request models are pydantic; ValidationError is caught where a set the
     # API would refuse is counted as a failure rather than sent.
     "pydantic>=2.6,<3.0",
@@ -94,6 +94,3 @@ quote-style = "double"
 # minor is a fleet sweep: bump this everywhere, then re-lock, in commits of
 # their own.
 required-version = ">=0.13.0,<0.14"
-
-[tool.uv.sources]
-miniapppolis-common-utils = { git = "https://github.com/mini-app-polis/common-python-utils", branch = "dev" }
