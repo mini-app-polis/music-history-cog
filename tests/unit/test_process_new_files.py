@@ -604,6 +604,13 @@ def test_extract_date_and_venue_parses_standard_name():
     assert venue == "MADjam WCS"
 
 
+def test_extract_date_and_venue_reads_a_days_second_set():
+    assert process_new_files._extract_date_and_venue("2022-03-25-02 ESS Camp") == (
+        "2022-03-25",
+        "ESS Camp",
+    )
+
+
 def test_extract_date_and_venue_returns_none_when_no_date():
     date, venue = process_new_files._extract_date_and_venue("No Date")
     assert date is None

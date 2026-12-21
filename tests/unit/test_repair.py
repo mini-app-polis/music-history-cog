@@ -30,6 +30,9 @@ def test_set_name_drops_only_a_trailing_csv(sheet, expected) -> None:
     ("name", "expected"),
     [
         ("2026-10-02 TC Rebels", (dt.date(2026, 10, 2), "TC Rebels")),
+        ("2022-03-25-01 Warmup", (dt.date(2022, 3, 25), "Warmup")),
+        ("2022-03-25-02 Social", (dt.date(2022, 3, 25), "Social")),
+        ("2022-03-25-02", None),
         ("2026-10-02_untitled", None),
         ("2026-13-40 Nowhere", None),
         ("2026-10-02 ", None),

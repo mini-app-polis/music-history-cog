@@ -36,6 +36,7 @@ by hand is rebuilt.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
@@ -59,6 +60,10 @@ log = logger_mod.get_logger()
 
 SHEET_MIME = "application/vnd.google-apps.spreadsheet"
 FOLDER_MIME = "application/vnd.google-apps.folder"
+
+#: A set's name: its date, a number when the day had more than one set
+#: ("2022-03-25-01 Warmup", "2022-03-25-02 Social"), then its venue.
+SET_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:-\d{2})?\s+(\S.*)$")
 
 #: Largest page GET /v1/sets serves.
 _SETS_PAGE = 200
@@ -106,12 +111,12 @@ def set_name(sheet_name: str) -> str:
 
 
 def _parse_set_name(name: str) -> tuple[dt.date, str] | None:
-    """``(date, venue)`` from "YYYY-MM-DD Venue", or None."""
-    date_part, _, venue = name.partition(" ")
-    if not venue.strip():
+    """``(date, venue)`` from a set's name (:data:`SET_NAME`), or None."""
+    match = SET_NAME.match(name.strip())
+    if not match:
         return None
     try:
-        return dt.date.fromisoformat(date_part), venue.strip()
+        return dt.date.fromisoformat(match.group(1)), match.group(2)
     except ValueError:
         return None
 

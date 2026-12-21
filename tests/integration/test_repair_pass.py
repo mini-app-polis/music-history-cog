@@ -259,6 +259,34 @@ def test_empty_sets_are_neither_errors_nor_counted(
     assert "repair_failed" not in description
 
 
+def test_two_sets_on_one_day_each_get_their_own(
+    google: FakeGoogle,
+    api: FakeApi,
+    catalog: FakeSpotify,
+    tidal_catalog: FakeTidal,
+    handler,
+) -> None:
+    """2022-03-25-01 ESS Camp Boston Warmup, and -02 the social after it."""
+    day = _days_ago(3).isoformat()
+    names = [f"{day}-01 Camp Warmup", f"{day}-02 Camp Social"]
+    year = google.drive.ensure_folder(DJ_SETS_FOLDER, day[:4])
+    for name in names:
+        google.drive.add_sheet(year, f"{name}.csv", SET_CSV)
+
+    handler(_event())
+
+    sent = {
+        b["source_file"]: (b["set_date"], b["venue"]) for b in api.bodies("/v1/ingest")
+    }
+    assert sent == {names[0]: (day, "Camp Warmup"), names[1]: (day, "Camp Social")}
+
+    handler(_event("msg-2"))
+
+    for name in names:
+        assert catalog.find_playlist_by_name(name) is not None
+        assert tidal_catalog.find_playlist_by_name(name) is not None
+
+
 def test_a_failed_repair_warns_by_name_and_is_tried_again(
     google: FakeGoogle, api: FakeApi, handler
 ) -> None:

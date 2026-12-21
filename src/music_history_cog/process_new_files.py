@@ -29,7 +29,7 @@ from music_history_cog.ingest_to_api import (
     read_tracks_from_sheet,
 )
 from music_history_cog.rematch import rematch_due, rematch_sets
-from music_history_cog.repair import repair_recent_sets, set_name
+from music_history_cog.repair import SET_NAME, repair_recent_sets, set_name
 from music_history_cog.spotify_sync import (
     get_spotify_client,
     missing_spotify_credentials,
@@ -524,9 +524,10 @@ def _extract_date_and_venue(
     """
     Extract date and venue from a base filename.
     Returns (date_str, venue_str) or (None, None) if no match.
-    e.g. "2024-01-15 MADjam" → ("2024-01-15", "MADjam")
+    e.g. "2024-01-15 MADjam" → ("2024-01-15", "MADjam"), and the same for
+    "2024-01-15-02 MADjam", the day's second set.
     """
-    match = re.match(r"^(\d{4}-\d{2}-\d{2})\s+(.+)$", base_name.strip())
+    match = SET_NAME.match(base_name.strip())
     if not match:
         return None, None
     return match.group(1), match.group(2)

@@ -81,7 +81,8 @@ trigger that arrives after its files were already handled finds nothing.
      2. Upload as a Google Sheet in the year folder. That year's summary sheet
         is deleted so it is rebuilt.
      3. **Ingest** to `POST /v1/ingest`, using the date and venue from the
-        filename (`YYYY-MM-DD Venue.csv`).
+        filename (`YYYY-MM-DD Venue.csv`, or `YYYY-MM-DD-01 Venue.csv` and
+        `-02` for a day with more than one set).
      4. **Archive** the CSV into the year's `Archive` folder.
      5. **Spotify:** the set's own playlist; if that playlist was newly
         created, its tracks also go on the radio playlist.
