@@ -1,3 +1,9 @@
+## [1.16.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.16.0...v1.16.1) (2026-12-21)
+
+### Bug Fixes
+
+* **ingest:** read play times from a column headed Play Time ([ebfc3a2](https://github.com/mini-app-polis/music-history-cog/commit/ebfc3a2bda2dfcf64a71fd7d9cc8df630399c62c))
+
 # [1.16.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.15.2...v1.16.0) (2026-12-21)
 
 ### Bug Fixes
