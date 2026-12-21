@@ -1,3 +1,16 @@
+# [1.15.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.14.0...v1.15.0) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.30.0 ([e463a08](https://github.com/mini-app-polis/music-history-cog/commit/e463a082f3c147b0adf3434b059e304806d9da22))
+* **swingstation:** build the backfill's publishing record as one typed dict ([2be1dc0](https://github.com/mini-app-polis/music-history-cog/commit/2be1dc0b3a2589461848f0e2ce2f6cb14ee38a55))
+
+
+### Features
+
+* **swingstation:** record where each set was played, and backfill start times and places ([1ebc065](https://github.com/mini-app-polis/music-history-cog/commit/1ebc0653a4c60b9beab1792a93abefd18b5bb0ae))
+
 # [1.14.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.13.1...v1.14.0) (2026-12-20)
 
 
