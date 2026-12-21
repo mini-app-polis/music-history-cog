@@ -799,13 +799,13 @@ def test_unreadable_aliases_are_an_empty_list(monkeypatch) -> None:
     assert len(sp_mod.venue_aliases()) == 0
 
 
-# ── correcting default start times ────────────────────────────────────────
+# ── backfilling published sets ────────────────────────────────────────────
 
 
 @pytest.fixture
 def published(monkeypatch):
-    """Three published sets: two at the default start, one at 19:30, and one
-    set not yet published."""
+    """Published sets: one at the default start with no place, one with a
+    start but no place, one complete, and one not yet published."""
     sheets = [_sheet(12), _sheet(5), _sheet(3), _sheet(1)]
     held = {
         sheets[0].name: _held(
@@ -815,13 +815,17 @@ def published(monkeypatch):
             start_time=sp_mod.DEFAULT_START,
         ),
         sheets[1].name: _held(
-            sheets[1], swingstation_set_id="s5", spotify_playlist_id="pl5"
+            sheets[1],
+            swingstation_set_id="s5",
+            spotify_playlist_id="pl5",
+            start_time=dt.time(19, 30),
         ),
         sheets[2].name: _held(
             sheets[2],
             swingstation_set_id="s3",
             spotify_playlist_id="pl3",
             start_time=dt.time(19, 30),
+            city="Saint Paul",
         ),
         sheets[3].name: _held(sheets[3]),
     }
@@ -830,68 +834,144 @@ def published(monkeypatch):
     monkeypatch.setattr(sp_mod, "_held_sets", lambda: held)
     monkeypatch.setattr(sp_mod, "recent_set_sheets", lambda *_a: sheets)
     monkeypatch.setattr(sp_mod, "read_tracks_from_sheet", lambda *_a: _tracks("21:00"))
+    calendar = MagicMock()
+    calendar.list_events.side_effect = lambda start, _end: [
+        _located(
+            dt.datetime.combine(start.date(), dt.time(20), ZONE),
+            dt.datetime.combine(start.date(), dt.time(23), ZONE),
+            "1850 Iglehart Ave, Saint Paul, MN 55104",
+        )
+    ]
     ss = MagicMock()
     ss.events.return_value = [
         SwingStationEvent("e1", "TC Rebels", "local event", "Saint Paul", "US")
     ]
-    return SimpleNamespace(sheets=sheets, held=held, api=api, ss=ss)
+    return SimpleNamespace(sheets=sheets, held=held, api=api, ss=ss, calendar=calendar)
 
 
-def test_a_dry_run_lists_default_starts_and_changes_nothing(published) -> None:
-    fixes = sp_mod.correct_start_times(MagicMock(), ss=published.ss, calendar=None)
+PLACE = {
+    "location": "1850 Iglehart Ave, Saint Paul, MN 55104",
+    "city": "Saint Paul",
+    "region": None,
+    "country": "US",
+    "time_zone": None,
+    "event_type": "local event",
+}
 
-    assert [(f.name, f.start, f.applied) for f in fixes] == [
-        (published.sheets[0].name, dt.time(21, 0), False),
-        (published.sheets[1].name, dt.time(21, 0), False),
+
+def test_a_dry_run_lists_what_sets_lack_and_changes_nothing(published) -> None:
+    fixes = sp_mod.backfill_published_sets(
+        MagicMock(), ss=published.ss, calendar=published.calendar
+    )
+
+    assert [(f.name, f.start, f.place, f.applied) for f in fixes] == [
+        (published.sheets[0].name, dt.time(20, 0), PLACE, False),
+        (published.sheets[1].name, None, PLACE, False),
     ]
     published.ss.publish_social.assert_not_called()
     published.api.record_set_publishing.assert_not_called()
 
 
-def test_apply_republishes_with_replace_and_records_only_the_start(
+def test_apply_republishes_a_new_start_and_records_start_and_place(
     published,
 ) -> None:
-    fixes = sp_mod.correct_start_times(
-        MagicMock(), ss=published.ss, calendar=None, apply=True
+    fixes = sp_mod.backfill_published_sets(
+        MagicMock(), ss=published.ss, calendar=published.calendar, apply=True
     )
 
     assert all(f.applied and f.error is None for f in fixes)
     calls = published.ss.publish_social.call_args_list
-    assert [c.kwargs for c in calls[:2]] == [
+    assert [c.kwargs for c in calls] == [
         {"replace": True, "dry_run": True},
         {"replace": True},
     ]
     social = calls[1].args[0]
-    assert social.start_time == dt.time(21, 0)
-    assert social.event_id == "e1"
+    assert (social.start_time, social.event_id) == (dt.time(20, 0), "e1")
     assert social.spotify_url == sp_mod.spotify_url("pl12")
-    set_id, payload = published.api.record_set_publishing.call_args_list[0].args
-    assert set_id == published.held[published.sheets[0].name].id
-    assert payload.model_dump(exclude_none=True) == {"start_time": dt.time(21, 0)}
+    recorded = published.api.record_set_publishing.call_args_list
+    first_id, first = recorded[0].args
+    assert first_id == published.held[published.sheets[0].name].id
+    assert first.model_dump(exclude_unset=True) == {
+        "start_time": dt.time(20, 0),
+        **PLACE,
+    }
+    _, second = recorded[1].args
+    assert second.model_dump(exclude_unset=True) == PLACE
 
 
-def test_a_set_with_no_other_start_is_left_alone(published, monkeypatch) -> None:
-    monkeypatch.setattr(sp_mod, "read_tracks_from_sheet", lambda *_a: _tracks(""))
+def test_a_set_the_calendar_gives_nothing_new_is_left_alone(
+    published,
+) -> None:
+    published.calendar.list_events.side_effect = None
+    published.calendar.list_events.return_value = []
 
-    fixes = sp_mod.correct_start_times(
-        MagicMock(), ss=published.ss, calendar=None, apply=True
+    fixes = sp_mod.backfill_published_sets(
+        MagicMock(), ss=published.ss, calendar=published.calendar, apply=True
     )
 
-    assert fixes == []
-    published.ss.publish_social.assert_not_called()
-    published.api.record_set_publishing.assert_not_called()
+    assert [(f.name, f.start, f.place) for f in fixes] == [
+        (published.sheets[0].name, dt.time(21, 0), None)
+    ]
+    _, payload = published.api.record_set_publishing.call_args.args
+    assert payload.model_dump(exclude_unset=True) == {"start_time": dt.time(21, 0)}
 
 
 def test_one_failure_does_not_stop_the_rest(published) -> None:
-    published.ss.publish_social.side_effect = [
-        RuntimeError("SwingStation 500"),
-        UploadResult(None, False, []),
-        UploadResult(None, False, []),
-    ]
+    published.ss.publish_social.side_effect = RuntimeError("SwingStation 503")
 
-    fixes = sp_mod.correct_start_times(
-        MagicMock(), ss=published.ss, calendar=None, apply=True
+    fixes = sp_mod.backfill_published_sets(
+        MagicMock(), ss=published.ss, calendar=published.calendar, apply=True
     )
 
     assert [(f.applied, bool(f.error)) for f in fixes] == [(False, True), (True, False)]
     published.api.record_set_publishing.assert_called_once()
+
+
+# ── where a set was played ────────────────────────────────────────────────
+
+
+def test_set_place_records_the_location_region_and_time_zone() -> None:
+    from mini_app_polis.google.places import PlaceAddress
+
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _all_day(4, 7, "Hyatt Regency Dulles"),
+    ]
+    places = _Places(
+        {
+            "Hyatt Regency Dulles": PlaceAddress(
+                "Herndon", "VA", "US", "America/New_York"
+            )
+        }
+    )
+
+    assert sp_mod.set_place(calendar, DAY, [], places=places, cache={}) == {
+        "location": "Hyatt Regency Dulles",
+        "city": "Herndon",
+        "region": "VA",
+        "country": "US",
+        "time_zone": "America/New_York",
+        "event_type": "convention",
+    }
+    assert places.asked == ["Hyatt Regency Dulles"]  # one lookup, cached
+
+
+def test_set_place_is_none_without_a_placed_event() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_located(_at(20), _at(23), None)]
+
+    assert sp_mod.set_place(calendar, DAY, [dt.time(21)]) is None
+    assert sp_mod.set_place(None, DAY, [dt.time(21)]) is None
+    calendar.list_events.assert_called_once()
+
+
+def test_publishing_records_where_the_set_was_played(world) -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [
+        _located(_at(20), _at(23), "1850 Iglehart Ave, Saint Paul, MN 55104")
+    ]
+
+    sp_mod.publish_sets(SimpleNamespace(), sp=world.sp, ss=world.ss, calendar=calendar)
+
+    _, publishing = world.api.record_set_publishing.call_args_list[0].args
+    assert publishing.model_dump(include=set(PLACE)) == PLACE

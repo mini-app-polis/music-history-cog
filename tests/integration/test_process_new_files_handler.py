@@ -749,7 +749,18 @@ def test_a_set_out_of_town_starts_at_the_venues_local_time(
     [upload] = swingstation.uploads
     assert upload.event_id == "ev-madjam"
     assert upload.start_time.isoformat() == "22:00:00"  # 9 PM Central, in Virginia
-    assert api.set_named(SET_NAME)["start_time"] == "22:00:00"
+    stored = api.set_named(SET_NAME)
+    assert stored["start_time"] == "22:00:00"
+    assert {k: stored[k] for k in ("location", "city", "region", "country")} == {
+        "location": hotel,
+        "city": "Herndon",
+        "region": "VA",
+        "country": "US",
+    }
+    assert (stored["time_zone"], stored["event_type"]) == (
+        "America/New_York",
+        "convention",
+    )
 
 
 def test_a_venue_spelled_without_spaces_uses_swingstations_event(

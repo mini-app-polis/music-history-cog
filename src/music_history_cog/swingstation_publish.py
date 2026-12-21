@@ -444,6 +444,46 @@ def zone_of(
         return None
 
 
+def _placed_event(
+    calendar: Any,
+    set_date: dt.date,
+    times: list[dt.time],
+    places: Any | None,
+    cache: dict[str, Any] | None,
+) -> tuple[str, tuple[str, str], str] | None:
+    """``(location, (city, country), event type)`` of the calendar event
+    the set falls in, as :func:`calendar_place` describes it, or None."""
+    if calendar is None:
+        return None
+    zone = ZoneInfo(config.TIMEZONE)
+    day_start = dt.datetime.combine(set_date, dt.time(0), zone)
+    events = [
+        e
+        for e in calendar.list_events(day_start, day_start + dt.timedelta(days=1))
+        if e.location and e.location.strip()
+    ]
+    if times:
+        first = dt.datetime.combine(set_date, min(times), zone)
+        last = max(dt.datetime.combine(set_date, max(times), zone), first)
+        timed = [
+            e for e in events if not e.all_day and not (e.start > last or e.end < first)
+        ]
+    else:
+        timed = dj_bookings(events)
+    for event in timed:
+        found = place_of(event.location, places, cache)
+        if found is not None:
+            return event.location, found, "local event"
+    for event in events:
+        if not event.all_day:
+            continue
+        found = place_of(event.location, places, cache)
+        if found is not None:
+            days = (event.end - event.start).days
+            return event.location, found, "convention" if days > 1 else "local event"
+    return None
+
+
 def calendar_place(
     calendar: Any,
     set_date: dt.date,
@@ -462,41 +502,58 @@ def calendar_place(
     event, and its location is the hotel. An all-day event of more than one
     day is a convention; anything else is a local event.
     """
-    if calendar is None:
+    placed = _placed_event(calendar, set_date, times, places, cache)
+    if placed is None:
         return None
-    zone = ZoneInfo(config.TIMEZONE)
-    day_start = dt.datetime.combine(set_date, dt.time(0), zone)
-    events = [
-        e
-        for e in calendar.list_events(day_start, day_start + dt.timedelta(days=1))
-        if e.location and e.location.strip()
-    ]
-    if times:
-        first = dt.datetime.combine(set_date, min(times), zone)
-        last = max(dt.datetime.combine(set_date, max(times), zone), first)
-        for event in events:
-            if event.all_day or event.start > last or event.end < first:
-                continue
-            found = place_of(event.location, places, cache)
-            if found is not None:
-                return {"city": found[0], "country": found[1], "type": "local event"}
-    else:
-        for event in dj_bookings(events):
-            found = place_of(event.location, places, cache)
-            if found is not None:
-                return {"city": found[0], "country": found[1], "type": "local event"}
-    for event in events:
-        if not event.all_day:
-            continue
-        found = place_of(event.location, places, cache)
-        if found is not None:
-            days = (event.end - event.start).days
-            return {
-                "city": found[0],
-                "country": found[1],
-                "type": "convention" if days > 1 else "local event",
-            }
-    return None
+    _, (city, country), kind = placed
+    return {"city": city, "country": country, "type": kind}
+
+
+def set_place(
+    calendar: Any,
+    set_date: dt.date,
+    times: list[dt.time],
+    *,
+    places: Any | None = None,
+    cache: dict[str, Any] | None = None,
+) -> dict[str, str | None] | None:
+    """Where the set was played, as the API stores it (the place fields of
+    :class:`~mini_app_polis.api.contract.SetPublishing`), or None.
+
+    The same event as :func:`calendar_place`; the region and time zone come
+    from Places (:func:`lookup`) and are None without it."""
+    placed = _placed_event(calendar, set_date, times, places, cache)
+    if placed is None:
+        return None
+    location, (city, country), kind = placed
+    found = lookup(location, places, cache)
+    return {
+        "location": location.strip(),
+        "city": city,
+        "region": getattr(found, "region", None),
+        "country": country,
+        "time_zone": getattr(found, "time_zone", None),
+        "event_type": kind,
+    }
+
+
+def _place_or_none(
+    calendar: Any,
+    sheet: SetSheet,
+    tracks: list[dict],
+    *,
+    places: Any | None,
+    cache: dict[str, Any] | None,
+) -> dict[str, str | None] | None:
+    """:func:`set_place` for a set, or None when the calendar cannot be
+    read: a set's place is recorded when found, never required."""
+    try:
+        return set_place(
+            calendar, sheet.set_date, play_times(tracks), places=places, cache=cache
+        )
+    except Exception as exc:  # noqa: BLE001 - the place is optional
+        log.warning("swingstation: no place recorded for %s: %s", sheet.name, exc)
+        return None
 
 
 # ── The pass ──────────────────────────────────────────────────────────────
@@ -580,10 +637,11 @@ def publish_sets(
             break
         event_id, new_event = event_for(sheet.venue, events, names)
         tracks: list[dict] | None = None
+        where: dict[str, str | None] | None = None
         if event_id is None and new_event is None:
             try:
                 tracks = read_tracks_from_sheet(g, sheet.sheet_id)
-                place = calendar_place(
+                where = set_place(
                     calendar,
                     sheet.set_date,
                     play_times(tracks),
@@ -592,9 +650,14 @@ def publish_sets(
                 )
             except Exception as exc:  # noqa: BLE001 - reported as unmapped
                 log.warning("swingstation: no place for %s: %s", sheet.name, exc)
-                place = None
-            if place is not None:
-                new_event = NewEvent(name=names.resolve(sheet.venue), **place)
+                where = None
+            if where is not None:
+                new_event = NewEvent(
+                    name=names.resolve(sheet.venue),
+                    city=str(where["city"]),
+                    country=str(where["country"]),
+                    type=str(where["event_type"]),
+                )
         if event_id is None and new_event is None:
             result.unmapped.append((sheet.name, sheet.venue))
             reached += 1
@@ -620,6 +683,10 @@ def publish_sets(
                 places=places,
                 cache=looked_up,
             )
+            if where is None:
+                where = _place_or_none(
+                    calendar, sheet, tracks, places=places, cache=looked_up
+                )
             social = SocialSet(
                 spotify_url=spotify_url(playlist_id),
                 date=sheet.set_date,
@@ -638,6 +705,7 @@ def publish_sets(
                     start_time=starts,
                     swingstation_set_id=published.id if published else None,
                     swingstation_url=published.url if published else None,
+                    **(where or {}),
                 ),
             )
             if new_event is not None and upload.event_id:
@@ -666,18 +734,22 @@ def publish_sets(
 
 
 @dataclass
-class StartCorrection:
-    """A published set whose start time was the default and now is not."""
+class SetBackfill:
+    """What a published set gains: a start time in place of the default,
+    where it was played, or both."""
 
     name: str
-    start: dt.time
-    #: Republished to SwingStation and recorded in the API (not a dry run).
+    #: The calendar's start, when the set was published at the default.
+    start: dt.time | None = None
+    #: The place fields (:func:`set_place`), when none were recorded.
+    place: dict[str, str | None] | None = None
+    #: Recorded (and republished, for a new start), not a dry run.
     applied: bool = False
     #: What failed, when it did.
     error: str | None = None
 
 
-def correct_start_times(
+def backfill_published_sets(
     g: GoogleAPI,
     *,
     ss: SwingStationAPI,
@@ -685,15 +757,16 @@ def correct_start_times(
     places: Any | None = None,
     aliases: VenueAliases | None = None,
     apply: bool = False,
-) -> list[StartCorrection]:
-    """Published sets that went out at :data:`DEFAULT_START`, with the start
-    the calendar now gives them (:func:`start_time`, ignoring the held one).
+) -> list[SetBackfill]:
+    """Published sets that went out at :data:`DEFAULT_START`, or with no
+    place recorded, with what the calendar gives them now.
 
-    With ``apply``, each is republished with ``replace`` (after a dry run),
-    which keeps its SwingStation set, likes and plays and does not count
-    against the daily upload limit, and its start time is recorded in the
-    API. Without it nothing changes. A set the calendar still has no start
-    for is left out; one set's failure is reported and the rest go on."""
+    With ``apply``, a new start is republished with ``replace`` (after a dry
+    run), which keeps the SwingStation set, its likes and plays, and does not
+    count against the daily upload limit; then the start and place are
+    recorded in the API. Without it nothing changes. A set the calendar
+    gives nothing new is left out; one set's failure is reported and the
+    rest go on."""
     names = aliases or VenueAliases()
     if places is not None and len(names):
         places = AliasedPlaces(places, names)
@@ -701,45 +774,69 @@ def correct_start_times(
     sheets = recent_set_sheets(g, config.SWINGSTATION_BACKFILL_FROM)
     events = ss.events()
     looked_up: dict[str, Any] = {}
-    out: list[StartCorrection] = []
+    out: list[SetBackfill] = []
     for sheet in sheets:
         api_set = held.get(sheet.name)
         if (
             api_set is None
             or not api_set.swingstation_set_id
             or not api_set.spotify_playlist_id
-            or api_set.start_time not in (None, DEFAULT_START)
         ):
             continue
+        needs_start = api_set.start_time in (None, DEFAULT_START)
+        needs_place = api_set.city is None
+        if not (needs_start or needs_place):
+            continue
+        fix = SetBackfill(sheet.name)
         try:
             tracks = read_tracks_from_sheet(g, sheet.sheet_id)
-            starts = start_time(
-                None, calendar, sheet.set_date, tracks, places=places, cache=looked_up
-            )
+            if needs_start:
+                starts = start_time(
+                    None,
+                    calendar,
+                    sheet.set_date,
+                    tracks,
+                    places=places,
+                    cache=looked_up,
+                )
+                fix.start = starts if starts != DEFAULT_START else None
+            if needs_place:
+                fix.place = set_place(
+                    calendar,
+                    sheet.set_date,
+                    play_times(tracks),
+                    places=places,
+                    cache=looked_up,
+                )
         except Exception as exc:  # noqa: BLE001 - reported, the rest go on
-            out.append(StartCorrection(sheet.name, DEFAULT_START, error=str(exc)))
+            fix.error = str(exc)
+            out.append(fix)
             continue
-        if starts == DEFAULT_START:
+        if fix.start is None and fix.place is None:
             continue
-        fix = StartCorrection(sheet.name, starts)
         out.append(fix)
         if not apply:
             continue
-        event_id, _ = event_for(sheet.venue, events, names)
-        if event_id is None:
-            fix.error = f"venue {sheet.venue} has no SwingStation event"
-            continue
         try:
-            social = SocialSet(
-                spotify_url=spotify_url(api_set.spotify_playlist_id),
-                date=sheet.set_date,
-                start_time=starts,
-                event_id=event_id,
-            )
-            ss.publish_social(social, replace=True, dry_run=True)
-            ss.publish_social(social, replace=True)
+            if fix.start is not None:
+                event_id, _ = event_for(sheet.venue, events, names)
+                if event_id is None:
+                    fix.error = f"venue {sheet.venue} has no SwingStation event"
+                    continue
+                social = SocialSet(
+                    spotify_url=spotify_url(api_set.spotify_playlist_id),
+                    date=sheet.set_date,
+                    start_time=fix.start,
+                    event_id=event_id,
+                )
+                ss.publish_social(social, replace=True, dry_run=True)
+                ss.publish_social(social, replace=True)
             api_client().record_set_publishing(
-                api_set.id, SetPublishing(start_time=starts)
+                api_set.id,
+                SetPublishing(
+                    **({"start_time": fix.start} if fix.start else {}),
+                    **(fix.place or {}),
+                ),
             )
             fix.applied = True
         except Exception as exc:  # noqa: BLE001 - reported, the rest go on
