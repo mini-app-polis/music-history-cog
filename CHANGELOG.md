@@ -1,3 +1,10 @@
+## [1.15.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.15.0...v1.15.1) (2026-12-21)
+
+### Bug Fixes
+
+* **deps:** require common-python-utils 9.31.0 for the Spotify rate-limit fix ([758d6fc](https://github.com/mini-app-polis/music-history-cog/commit/758d6fcab667ffce47e757395a173c405dd3d59b))
+* leave Spotify alone for the run while it is rate-limited, so TIDAL still repairs ([0894394](https://github.com/mini-app-polis/music-history-cog/commit/0894394802768751e013d43999ccbce53f651794))
+
 # [1.15.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.14.0...v1.15.0) (2026-12-21)
 
 
