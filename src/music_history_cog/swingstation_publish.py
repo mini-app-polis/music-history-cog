@@ -831,13 +831,10 @@ def backfill_published_sets(
                 )
                 ss.publish_social(social, replace=True, dry_run=True)
                 ss.publish_social(social, replace=True)
-            api_client().record_set_publishing(
-                api_set.id,
-                SetPublishing(
-                    **({"start_time": fix.start} if fix.start else {}),
-                    **(fix.place or {}),
-                ),
-            )
+            found: dict[str, Any] = dict(fix.place or {})
+            if fix.start is not None:
+                found["start_time"] = fix.start
+            api_client().record_set_publishing(api_set.id, SetPublishing(**found))
             fix.applied = True
         except Exception as exc:  # noqa: BLE001 - reported, the rest go on
             fix.error = f"{type(exc).__name__}: {exc}"
