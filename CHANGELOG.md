@@ -1,3 +1,9 @@
+# [1.18.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.17.0...v1.18.0) (2026-12-23)
+
+### Features
+
+* **swingstation:** log DJ bookings that calendar_start skips for being on another date ([fd5fd27](https://github.com/mini-app-polis/music-history-cog/commit/fd5fd27bcffce4158204d1af62b1c262f21fa012))
+
 # [1.17.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.16.1...v1.17.0) (2026-12-23)
 
 ### Bug Fixes
