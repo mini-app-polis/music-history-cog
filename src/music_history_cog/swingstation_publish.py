@@ -227,6 +227,12 @@ def calendar_start(
             at = starts.time().replace(second=0, microsecond=0)
             if starts.date() == played_on(set_date, at):
                 return _noted_start(booking, at)
+            log.info(
+                "swingstation: DJ booking %r skipped: starts on %s, not the set's %s",
+                booking.summary,
+                starts.date(),
+                set_date,
+            )
         return None
     first, last = _played(set_date, times, zone)
     if last <= first:
