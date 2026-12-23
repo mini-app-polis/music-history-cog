@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -751,7 +751,7 @@ class SetBackfill:
 
     name: str
     #: The calendar's start, when the set was published at the default, or
-    #: was named to be worked out again and it differs.
+    #: the start given for it.
     start: dt.time | None = None
     #: The start the set has now.
     was: dt.time | None = None
@@ -770,12 +770,12 @@ def backfill_published_sets(
     calendar: Any,
     places: Any | None = None,
     aliases: VenueAliases | None = None,
-    restart: Collection[str] = (),
+    starts: Mapping[str, dt.time] | None = None,
     apply: bool = False,
 ) -> list[SetBackfill]:
     """Published sets that went out at :data:`DEFAULT_START`, or with no
-    place recorded, with what the calendar gives them now. ``restart`` names
-    sets whose start is wrong: it is worked out again although they have one.
+    place recorded, with what the calendar gives them now. ``starts`` gives
+    the right start, by set name, of sets whose recorded one is wrong.
 
     With ``apply``, a new start is republished with ``replace`` (after a dry
     run), which keeps the SwingStation set, its likes and plays, and does not
@@ -799,17 +799,18 @@ def backfill_published_sets(
             or not api_set.spotify_playlist_id
         ):
             continue
-        needs_start = (
-            api_set.start_time in (None, DEFAULT_START) or sheet.name in restart
-        )
+        given = (starts or {}).get(sheet.name)
+        needs_start = given is None and api_set.start_time in (None, DEFAULT_START)
         needs_place = api_set.city is None
-        if not (needs_start or needs_place):
+        if not (needs_start or needs_place or given is not None):
             continue
         fix = SetBackfill(sheet.name, was=api_set.start_time)
+        if given != api_set.start_time:
+            fix.start = given
         try:
             tracks = read_tracks_from_sheet(g, sheet.sheet_id)
             if needs_start:
-                starts = start_time(
+                found_start = start_time(
                     None,
                     calendar,
                     sheet.set_date,
@@ -817,8 +818,8 @@ def backfill_published_sets(
                     places=places,
                     cache=looked_up,
                 )
-                if starts not in (DEFAULT_START, api_set.start_time):
-                    fix.start = starts
+                if found_start != DEFAULT_START:
+                    fix.start = found_start
             if needs_place:
                 fix.place = set_place(
                     calendar,

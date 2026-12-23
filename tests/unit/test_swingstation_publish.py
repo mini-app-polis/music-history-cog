@@ -949,22 +949,25 @@ def test_a_set_the_calendar_gives_nothing_new_is_left_alone(
     assert payload.model_dump(exclude_unset=True) == {"start_time": dt.time(21, 0)}
 
 
-def test_a_named_sets_wrong_start_is_worked_out_again(published) -> None:
+def test_a_given_start_replaces_a_wrong_one(published) -> None:
     complete = published.sheets[2]
 
     fixes = sp_mod.backfill_published_sets(
         MagicMock(),
         ss=published.ss,
         calendar=published.calendar,
-        restart=[complete.name],
+        starts={complete.name: dt.time(3, 5)},
         apply=True,
     )
 
     [fix] = [f for f in fixes if f.name == complete.name]
-    assert (fix.was, fix.start, fix.place) == (dt.time(19, 30), dt.time(20), None)
+    assert (fix.was, fix.start, fix.place) == (dt.time(19, 30), dt.time(3, 5), None)
     assert fix.applied
     social = published.ss.publish_social.call_args.args[0]
-    assert social.start_time == dt.time(20)
+    assert social.start_time == dt.time(3, 5)
+    set_id, recorded = published.api.record_set_publishing.call_args.args
+    assert set_id == published.held[complete.name].id
+    assert recorded.start_time == dt.time(3, 5)
 
 
 def test_one_failure_does_not_stop_the_rest(published) -> None:

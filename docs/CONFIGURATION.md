@@ -161,8 +161,8 @@ location that can be placed is published without one.
 `scripts/backfill_set_details.py` fills in sets published before either was
 recorded: those still at 17:00 get the calendar's start (republished with
 `replace`, which does not count against the daily upload limit) and those
-with no place get theirs. `--restart "<set name>"` works out a wrong start
-again. It lists what it found; `--apply` records it.
+with no place get theirs. `--start "<set name>" HH:MM` corrects a wrong
+start (local time at the venue). It lists what it found; `--apply` records it.
 
 ---
 

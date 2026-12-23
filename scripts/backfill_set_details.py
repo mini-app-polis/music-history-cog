@@ -11,17 +11,19 @@ region, country, time zone and event type), and lists what it found. With
 SwingStation set keeps its likes and plays, and a replace does not count
 against the daily upload limit) and records the start and place in the API.
 Sets the calendar gives nothing new are left alone. A published set whose
-recorded start is wrong is worked out again when named with --restart.
+recorded start is wrong takes the one given with --start, a local time where
+it was played.
 
 Usage (production, since that is where the sets are):
     doppler run -p music-history-cog -c prd -- uv run python scripts/backfill_set_details.py
     doppler run -p music-history-cog -c prd -- uv run python scripts/backfill_set_details.py --apply
-    ... scripts/backfill_set_details.py --restart "2026-01-01 Countdown Swing Boston" --apply
+    ... scripts/backfill_set_details.py --start "2026-01-01 Countdown Swing Boston" 03:05 --apply
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import sys
 
 from mini_app_polis.google import GoogleAPI
@@ -61,11 +63,12 @@ def main() -> int:
         help="republish and record what was found (default: list it)",
     )
     parser.add_argument(
-        "--restart",
+        "--start",
         action="append",
         default=[],
-        metavar="SET",
-        help="work this set's start time out again (repeatable)",
+        nargs=2,
+        metavar=("SET", "HH:MM"),
+        help="correct this published set's start time (repeatable)",
     )
     args = parser.parse_args()
 
@@ -79,7 +82,7 @@ def main() -> int:
         calendar=CalendarFacade.from_env(),
         places=PlacesFacade.from_env(),
         aliases=venue_aliases(),
-        restart=args.restart,
+        starts={name: dt.time.fromisoformat(at) for name, at in args.start},
         apply=args.apply,
     )
     if not fixes:
