@@ -1,3 +1,9 @@
+## [1.18.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.18.0...v1.18.1) (2026-12-23)
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.32.0 ([1217e47](https://github.com/mini-app-polis/music-history-cog/commit/1217e47802a9afe27b5aa7366bbd261d7fca996b))
+
 # [1.18.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.17.0...v1.18.0) (2026-12-23)
 
 ### Features
