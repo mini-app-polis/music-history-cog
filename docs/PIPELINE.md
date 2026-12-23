@@ -124,11 +124,11 @@ trigger that arrives after its files were already handled finds nothing.
         created, its tracks also go on the radio playlist.
      6. **TIDAL:** the same, on TIDAL, independently: a track is matched when
         its artist and its title both match; an artist TIDAL spells a little
-        differently counts when none is spelled the same and the length agrees. Of several, one that
-        is not a remix, live or other version the sheet does not name comes
-        first, then the one with more of the artists the sheet names, then the one
-        nearest the sheet's length, which only chooses between matches and
-        never refuses one.
+        differently counts when none is spelled the same and the length agrees.
+        Of several, one that is not a remix, live or other version the sheet
+        does not name comes first, then the one with more of the artists the
+        sheet names, then the one nearest the sheet's length, which only
+        chooses between matches and never refuses one.
 3. **Repair pass** over recent sets (below), then **SwingStation**: the
    newest sets the API holds without a SwingStation link are published from
    their Spotify playlist (dry run first), two a sweep, working back through
