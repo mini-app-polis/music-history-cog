@@ -30,6 +30,10 @@ For each set:
   times, the start of the day's first DJ booking), as a local time where the
   set was played (the venue's time zone, from its address with Google's
   Places API), else its first track's play time, else 17:00.
+- **Date.** The real one. A set that starts before
+  :data:`~music_history_cog.config.LATE_NIGHT_UNTIL` is recorded under the
+  day before, so it is published on the next morning's date
+  (:func:`played_on`).
 - **Publish.** A dry run first, then the upload; the playlist, start time and
   SwingStation set are recorded with the set in the API.
 
@@ -112,10 +116,50 @@ class PublishResult:
 
 # ── Start time ────────────────────────────────────────────────────────────
 
+#: The hours a late-night booking's description opens with: "130am-330am".
+_NOTED_HOURS = re.compile(r"\s*(\d{1,2}?):?(\d{2})?\s*am\s*-", re.IGNORECASE)
+
 
 def play_times(tracks: list[dict]) -> list[dt.time]:
     """The play times the sheet records, in play order."""
     return [t.play_time for t in build_ingest_tracks(tracks) if t.play_time]
+
+
+def played_on(set_date: dt.date, at: dt.time) -> dt.date:
+    """The real date of a time in a set recorded under ``set_date``: the next
+    morning's for one before :data:`~music_history_cog.config.LATE_NIGHT_UNTIL`."""
+    return set_date + dt.timedelta(days=1 if at < config.LATE_NIGHT_UNTIL else 0)
+
+
+def _played(
+    set_date: dt.date, times: list[dt.time], zone: ZoneInfo
+) -> tuple[dt.datetime, dt.datetime]:
+    """When a set's first and last tracks were really played. Play times are
+    the DJ laptop's, kept in :data:`~music_history_cog.config.TIMEZONE`."""
+    moments = [dt.datetime.combine(played_on(set_date, t), t, zone) for t in times]
+    return min(moments), max(moments)
+
+
+def _days_events(calendar: Any, set_date: dt.date, zone: ZoneInfo) -> list[Any]:
+    """The calendar events of a set's day, which runs from one late-night
+    cutoff to the next, less the next day's all-day ones."""
+    opens = dt.datetime.combine(set_date, config.LATE_NIGHT_UNTIL, zone)
+    return [
+        e
+        for e in calendar.list_events(opens, opens + dt.timedelta(days=1))
+        if not (e.all_day and e.start > set_date)
+    ]
+
+
+def _noted_start(event: Any, starts: dt.time) -> dt.time:
+    """A booking's real start. A late-night slot is booked from 11:59 PM, to
+    keep it on the day that owns it, with its hours in the description
+    ("3am-6am", "130am-330am")."""
+    if starts >= dt.time(23, 59):
+        noted = _NOTED_HOURS.match(event.description or "")
+        if noted and 1 <= int(noted[1]) <= 12 and int(noted[2] or 0) < 60:
+            return dt.time(int(noted[1]) % 12, int(noted[2] or 0))
+    return starts
 
 
 def dj_bookings(events: list[Any]) -> list[Any]:
@@ -168,24 +212,23 @@ def calendar_start(
     (:func:`dj_bookings`). The time zone is the venue's, from its address
     (:func:`_day_zone`), else :data:`~music_history_cog.config.TIMEZONE`.
 
-    An event that began the evening before (a late-night slot booked from
-    11:59 PM) has no start on the set's date: a set with play times starts at
-    its first track, and one without looks to the day's next booking.
+    A late-night slot booked from before midnight starts when it really did:
+    at the set's first track, else at the hours the booking notes
+    (:func:`_noted_start`). A booking the day before owns is not this set's.
     """
     if calendar is None:
         return None
     zone = ZoneInfo(config.TIMEZONE)
-    day_start = dt.datetime.combine(set_date, dt.time(0), zone)
-    events = calendar.list_events(day_start, day_start + dt.timedelta(days=1))
+    events = _days_events(calendar, set_date, zone)
     if not times:
         for booking in dj_bookings(events):
             local = _day_zone(events, booking, places, cache) or zone
             starts = booking.start.astimezone(local)
-            if starts.date() == set_date:
-                return starts.time().replace(second=0, microsecond=0)
+            at = starts.time().replace(second=0, microsecond=0)
+            if starts.date() == played_on(set_date, at):
+                return _noted_start(booking, at)
         return None
-    first = dt.datetime.combine(set_date, min(times), zone)
-    last = dt.datetime.combine(set_date, max(times), zone)
+    first, last = _played(set_date, times, zone)
     if last <= first:
         last = first + dt.timedelta(minutes=1)
     chosen: Any | None = None
@@ -200,9 +243,8 @@ def calendar_start(
         return None
     local = _day_zone(events, chosen, places, cache) or zone
     starts = chosen.start.astimezone(local)
-    if starts.date() < set_date:
-        # Play times are the DJ laptop's, kept in TIMEZONE.
-        starts = dt.datetime.combine(set_date, times[0], zone).astimezone(local)
+    if starts.date() < first.astimezone(local).date():
+        starts = first.astimezone(local)
     return starts.time().replace(second=0, microsecond=0)
 
 
@@ -467,15 +509,13 @@ def _placed_event(
     if calendar is None:
         return None
     zone = ZoneInfo(config.TIMEZONE)
-    day_start = dt.datetime.combine(set_date, dt.time(0), zone)
     events = [
         e
-        for e in calendar.list_events(day_start, day_start + dt.timedelta(days=1))
+        for e in _days_events(calendar, set_date, zone)
         if e.location and e.location.strip()
     ]
     if times:
-        first = dt.datetime.combine(set_date, min(times), zone)
-        last = max(dt.datetime.combine(set_date, max(times), zone), first)
+        first, last = _played(set_date, times, zone)
         timed = [
             e for e in events if not e.all_day and not (e.start > last or e.end < first)
         ]
@@ -700,7 +740,7 @@ def publish_sets(
                 )
             social = SocialSet(
                 spotify_url=spotify_url(playlist_id),
-                date=sheet.set_date,
+                date=played_on(sheet.set_date, starts),
                 start_time=starts,
                 event_id=event_id,
                 new_event=new_event,
@@ -845,7 +885,7 @@ def backfill_published_sets(
                     continue
                 social = SocialSet(
                     spotify_url=spotify_url(api_set.spotify_playlist_id),
-                    date=sheet.set_date,
+                    date=played_on(sheet.set_date, fix.start),
                     start_time=fix.start,
                     event_id=event_id,
                 )
