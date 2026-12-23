@@ -30,6 +30,7 @@ from music_history_cog.ingest_to_api import (
 )
 from music_history_cog.rematch import rematch_due, rematch_sets
 from music_history_cog.repair import SET_NAME, repair_recent_sets, set_name
+from music_history_cog.run_lists import RunLists
 from music_history_cog.spotify_sync import (
     get_spotify_client,
     missing_spotify_credentials,
@@ -705,6 +706,7 @@ def _sync_set_to_spotify(
     set_name: str,
     label: str,
     g: GoogleAPI,
+    lists: RunLists,
     stats: CsvPipelineStats | None = None,
     tracks: list[dict] | None = None,
 ) -> None:
@@ -742,7 +744,7 @@ def _sync_set_to_spotify(
 
         if tracks is None:
             tracks = read_tracks_from_sheet(g, sheet_id)
-        outcome = sync_set_to_spotify(sp, set_name, tracks)
+        outcome = sync_set_to_spotify(sp, set_name, tracks, playlists=lists.spotify(sp))
         if outcome.token_expired:
             _record_token_expired(stats)
         elif not outcome.ok:
@@ -802,6 +804,7 @@ def _sync_set_to_tidal(
     set_name: str,
     label: str,
     g: GoogleAPI,
+    lists: RunLists,
     stats: CsvPipelineStats | None = None,
     tracks: list[dict] | None = None,
 ) -> None:
@@ -835,7 +838,7 @@ def _sync_set_to_tidal(
             return
         if tracks is None:
             tracks = read_tracks_from_sheet(g, sheet_id)
-        outcome = sync_set_to_tidal(td, set_name, tracks)
+        outcome = sync_set_to_tidal(td, set_name, tracks, playlists=lists.tidal(td))
         if outcome.token_expired:
             _record_tidal_token_expired(stats)
         elif not outcome.ok:
@@ -943,6 +946,7 @@ def process_csv_file(
     file_metadata: dict,
     year: str,
     stats: CsvPipelineStats | None = None,
+    lists: RunLists | None = None,
 ) -> str:
     """Process one CSV. Returns imported | failed | duplicate.
 
@@ -956,7 +960,12 @@ def process_csv_file(
         prefix="music-history-cog-", ignore_cleanup_errors=True
     ) as temp_dir:
         return _process_csv_at(
-            g, file_metadata, year, stats, os.path.join(temp_dir, "set.csv")
+            g,
+            file_metadata,
+            year,
+            stats,
+            os.path.join(temp_dir, "set.csv"),
+            lists or RunLists(g),
         )
 
 
@@ -966,6 +975,7 @@ def _process_csv_at(
     year: str,
     stats: CsvPipelineStats | None,
     temp_path: str,
+    lists: RunLists,
 ) -> str:
     """:func:`process_csv_file`, downloading to ``temp_path``."""
     logger = get_prefect_logger()
@@ -1100,6 +1110,7 @@ def _process_csv_at(
                     set_name=base_name,
                     label=base_name,
                     g=g,
+                    lists=lists,
                     stats=stats,
                     tracks=tracks,
                 )
@@ -1110,6 +1121,7 @@ def _process_csv_at(
                     set_name=base_name,
                     label=base_name,
                     g=g,
+                    lists=lists,
                     stats=stats,
                     tracks=tracks,
                 )
@@ -1161,6 +1173,8 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
     logger.info(f"Found {len(files)} files in source folder")
 
     stats = CsvPipelineStats()
+    # What every step below works from, each list read once (run_lists.py).
+    lists = RunLists(g)
 
     for file_metadata in files:
         filename = file_metadata["name"]
@@ -1195,7 +1209,7 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         # that is sitting correctly in the Archive folder.
         imported_before = stats.sets_imported
         try:
-            process_csv_file(g, file_metadata, year, stats)
+            process_csv_file(g, file_metadata, year, stats, lists)
         except Exception as e:
             if stats.sets_imported > imported_before:
                 logger.error(
@@ -1278,6 +1292,7 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
     td = _tidal_client_for_run(stats)
     repair = repair_recent_sets(
         g,
+        lists,
         sp=sp,
         td=td,
         skip={set_name(label) for label in stats.imported_set_labels},
@@ -1299,11 +1314,11 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
 
     # The daily re-match, before SwingStation: a set it refills is
     # republished there with replace.
-    _rematch(g, stats, sp)
+    _rematch(g, stats, sp, lists)
 
     # SwingStation, after the repair pass so a rebuilt playlist is there to
     # publish, and only with a Spotify client: it publishes the playlist.
-    _publish_to_swingstation(g, stats, sp)
+    _publish_to_swingstation(g, stats, sp, lists)
 
     # The playlist snapshot goes every run, new files or not — unless the
     # deadline has passed, when every Spotify call in it would be refused.
@@ -1311,7 +1326,7 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         logger.warning("⚠️ Run deadline passed — Spotify playlist snapshot skipped")
     elif sp is not None:
         try:
-            push = push_playlists_to_api(sp)
+            push = push_playlists_to_api(lists.spotify(sp))
             if push is None:
                 # A skip is not a push of None playlists.
                 logger.warning(
@@ -1332,7 +1347,7 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
 
     # TIDAL's snapshot, every run, on its own client: a TIDAL failure here
     # never touches Spotify's counters, nor the reverse.
-    _push_tidal_snapshot(stats, td)
+    _push_tidal_snapshot(stats, td, lists)
 
     # Whether this run had anything in front of it at all. A scheduled
     # sweep over an empty folder is an idle tick; a sweep that saw files
@@ -1433,7 +1448,9 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
     report.send(notable=saw_input)
 
 
-def _rematch(g: GoogleAPI, stats: CsvPipelineStats, sp: object | None) -> None:
+def _rematch(
+    g: GoogleAPI, stats: CsvPipelineStats, sp: object | None, lists: RunLists
+) -> None:
     """The day's re-match, in the run at REMATCH_HOUR. Never raises."""
     if sp is None or not rematch_due():
         return
@@ -1448,6 +1465,7 @@ def _rematch(g: GoogleAPI, stats: CsvPipelineStats, sp: object | None) -> None:
             calendar = None
     result = rematch_sets(
         g,
+        lists,
         sp=sp,
         ss=ss,
         calendar=calendar,
@@ -1459,7 +1477,7 @@ def _rematch(g: GoogleAPI, stats: CsvPipelineStats, sp: object | None) -> None:
 
 
 def _publish_to_swingstation(
-    g: GoogleAPI, stats: CsvPipelineStats, sp: object | None
+    g: GoogleAPI, stats: CsvPipelineStats, sp: object | None, lists: RunLists
 ) -> None:
     """Publish owed sets to SwingStation, and store its stats when due.
     Never raises.
@@ -1493,6 +1511,7 @@ def _publish_to_swingstation(
             places = None
         result = publish_sets(
             g,
+            lists,
             sp=sp,
             ss=ss,
             calendar=calendar,
@@ -1538,7 +1557,9 @@ def _tidal_client_for_run(stats: CsvPipelineStats) -> TidalAPI | None:
     return td
 
 
-def _push_tidal_snapshot(stats: CsvPipelineStats, td: TidalAPI | None) -> None:
+def _push_tidal_snapshot(
+    stats: CsvPipelineStats, td: TidalAPI | None, lists: RunLists
+) -> None:
     """Push the owner's TIDAL playlists to the API. Never raises."""
     logger = get_prefect_logger()
     if td is None or stats.tidal_token_expired:
@@ -1549,7 +1570,7 @@ def _push_tidal_snapshot(stats: CsvPipelineStats, td: TidalAPI | None) -> None:
         stats.stopped_at_deadline = True
         return
     try:
-        push = push_tidal_playlists_to_api(td)
+        push = push_tidal_playlists_to_api(td, lists.tidal(td))
         if push is None:
             logger.warning(
                 "⚠️ TIDAL playlist push skipped — KAIANO_API_BASE_URL not set"

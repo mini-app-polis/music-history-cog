@@ -481,7 +481,7 @@ class FakeApi:
 def _ingest_answer(api: FakeApi, body: dict) -> dict:
     api.has_set(body["source_file"], body["set_date"], body["venue"])
     return {
-        "set_id": "00000000-0000-4000-8000-000000000001",
+        "set_id": api.sets[-1]["id"],
         "tracks_created": len(body.get("tracks", [])),
         "catalog_new": len(body.get("tracks", [])),
         "catalog_updated": 0,
@@ -531,6 +531,10 @@ class FakeSpotify:
         self.added: list[tuple[str, list[str]]] = []
         self.trimmed: list[str] = []
         self.client = SimpleNamespace(current_user_playlists=self._page)
+        #: How many times the account's playlists were listed.
+        self.listings = 0
+        #: Songs one request takes; an add longer than this is several.
+        self.batch = 100
         self._faults: dict[str, list[BaseException]] = {}
 
     def fail(self, method: str, exc: BaseException, *, times: int = 1) -> None:
@@ -544,17 +548,24 @@ class FakeSpotify:
     def search_track(self, artist: str, title: str) -> str | None:
         return self.catalog.get((artist, title))
 
-    def find_playlist_by_name(self, name: str) -> dict | None:
-        for p in self.playlists.values():
-            if p["name"] == name:
-                return p
-        return None
-
-    def create_playlist(self, name: str, description: str) -> str:  # noqa: ARG002
+    def create_playlist(self, name: str, description: str) -> str:
         self._enter("create_playlist")
         pid = f"pl-{len(self.playlists) + 1}"
-        self.playlists[pid] = {"id": pid, "name": name, "uris": []}
+        self.playlists[pid] = {
+            "id": pid,
+            "name": name,
+            "uris": [],
+            "description": description,
+        }
         return pid
+
+    def named(self, name: str) -> dict | None:
+        """The playlist a test looks for, by name."""
+        return next((p for p in self.playlists.values() if p["name"] == name), None)
+
+    def get_playlist(self, playlist_id: str) -> dict:
+        self._enter("get_playlist")
+        return self._raw(self.playlists[playlist_id])
 
     def clear_playlist(self, playlist_id: str) -> None:
         self.playlists[playlist_id]["uris"] = []
@@ -565,12 +576,14 @@ class FakeSpotify:
     def add_tracks_to_specific_playlist(
         self, playlist_id: str, uris: list[str]
     ) -> None:
-        self._enter(f"add_tracks:{playlist_id}")
         self.added.append((playlist_id, list(uris)))
         self.playlists.setdefault(
             playlist_id, {"id": playlist_id, "name": playlist_id, "uris": []}
         )
-        self.playlists[playlist_id]["uris"].extend(uris)
+        for start in range(0, len(uris), self.batch):
+            self._enter(f"add_tracks:{playlist_id}")
+            self._enter(f"add_tracks:{playlist_id}:batch-{start // self.batch + 1}")
+            self.playlists[playlist_id]["uris"] += uris[start : start + self.batch]
 
     def trim_playlist_to_limit(self, *, playlist_id: str) -> None:
         self.trimmed.append(playlist_id)
@@ -578,24 +591,27 @@ class FakeSpotify:
     def update_playlist_description(self, playlist_id: str, description: str) -> None:
         self.playlists[playlist_id]["description"] = description
 
+    @staticmethod
+    def _raw(p: dict) -> dict:
+        return {
+            "id": p["id"],
+            "name": p["name"],
+            "description": p.get("description", ""),
+            "uri": f"spotify:playlist:{p['id']}",
+            "external_urls": {
+                "spotify": f"https://open.spotify.com/playlist/{p['id']}"
+            },
+            "public": True,
+            "collaborative": False,
+            "snapshot_id": "snap",
+            "tracks": {"total": len(p["uris"])},
+            "owner": {"id": "kaiano", "display_name": "Kaiano"},
+            "type": "playlist",
+        }
+
     def _page(self, *, limit: int, offset: int) -> dict:
-        items = [
-            {
-                "id": p["id"],
-                "name": p["name"],
-                "uri": f"spotify:playlist:{p['id']}",
-                "external_urls": {
-                    "spotify": f"https://open.spotify.com/playlist/{p['id']}"
-                },
-                "public": True,
-                "collaborative": False,
-                "snapshot_id": "snap",
-                "tracks": {"total": len(p["uris"])},
-                "owner": {"id": "kaiano", "display_name": "Kaiano"},
-                "type": "playlist",
-            }
-            for p in self.playlists.values()
-        ]
+        self.listings += offset == 0
+        items = [self._raw(p) for p in self.playlists.values()]
         page = items[offset : offset + limit]
         return {"items": page, "next": "more" if offset + limit < len(items) else None}
 
@@ -609,6 +625,10 @@ class FakeTidal:
         self.playlists: dict[str, dict] = {}
         self.searches: list[str] = []
         self.trimmed: list[tuple[str, int]] = []
+        #: How many times the account's playlists were listed.
+        self.listings = 0
+        #: Songs one request takes; an add longer than this is several.
+        self.batch = 100
         self._faults: dict[str, list[BaseException]] = {}
 
     def fail(self, method: str, exc: BaseException, *, times: int = 1) -> None:
@@ -624,25 +644,39 @@ class FakeTidal:
         self.searches.append(query)
         return self.catalog.get(query, [])
 
-    def find_playlist_by_name(self, name: str) -> TidalPlaylist | None:
-        self._enter("find_playlist_by_name")
-        for p in self.playlists.values():
-            if p["name"] == name:
-                return TidalPlaylist(p["id"], p["name"])
-        return None
-
-    def create_playlist(self, name: str, description: str) -> str:  # noqa: ARG002
+    def create_playlist(self, name: str, description: str) -> str:
         self._enter("create_playlist")
         pid = f"td-{len(self.playlists) + 1}"
-        self.playlists[pid] = {"id": pid, "name": name, "tracks": []}
+        self.playlists[pid] = {
+            "id": pid,
+            "name": name,
+            "tracks": [],
+            "description": description,
+        }
         return pid
+
+    def update_playlist_description(self, playlist_id: str, description: str) -> None:
+        self.playlists[playlist_id]["description"] = description
+
+    def named(self, name: str) -> TidalPlaylist | None:
+        """The playlist a test looks for, by name."""
+        found = (p for p in self.playlists.values() if p["name"] == name)
+        return next((self._raw(p) for p in found), None)
+
+    def get_playlist(self, playlist_id: str) -> TidalPlaylist:
+        self._enter("get_playlist")
+        return self._raw(self.playlists[playlist_id])
 
     def clear_playlist(self, playlist_id: str) -> None:
         self.playlists[playlist_id]["tracks"] = []
 
     def add_tracks(self, playlist_id: str, track_ids: list[str]) -> None:
-        self._enter(f"add_tracks:{playlist_id}")
-        self.playlists[playlist_id]["tracks"].extend(track_ids)
+        for start in range(0, len(track_ids), self.batch):
+            self._enter(f"add_tracks:{playlist_id}")
+            self._enter(f"add_tracks:{playlist_id}:batch-{start // self.batch + 1}")
+            self.playlists[playlist_id]["tracks"] += track_ids[
+                start : start + self.batch
+            ]
 
     def trim_playlist(self, playlist_id: str, limit: int = 200) -> int:
         tracks = self.playlists[playlist_id]["tracks"]
@@ -653,15 +687,18 @@ class FakeTidal:
 
     def owned_playlists(self) -> list[TidalPlaylist]:
         self._enter("owned_playlists")
-        return [
-            TidalPlaylist(
-                p["id"],
-                p["name"],
-                tracks_total=len(p["tracks"]),
-                last_modified_at=dt.datetime(2026, 12, 1, tzinfo=dt.UTC),
-            )
-            for p in self.playlists.values()
-        ]
+        self.listings += 1
+        return [self._raw(p) for p in self.playlists.values()]
+
+    @staticmethod
+    def _raw(p: dict) -> TidalPlaylist:
+        return TidalPlaylist(
+            p["id"],
+            p["name"],
+            tracks_total=len(p["tracks"]),
+            last_modified_at=dt.datetime(2026, 12, 1, tzinfo=dt.UTC),
+            description=p.get("description", ""),
+        )
 
     def user_id(self) -> str:
         return "210011912"

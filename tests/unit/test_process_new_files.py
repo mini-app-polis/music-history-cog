@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fakes import FakeLists
 from mini_app_polis.api.contract import IngestSet
 
 import music_history_cog.process_new_files as process_new_files
@@ -30,7 +31,7 @@ def test_main_posts_single_success_finding_when_llm_and_api_configured(
     drive = SimpleNamespace(list_files=MagicMock(return_value=[fake_file]))
     g = SimpleNamespace(drive=drive)
 
-    def _fake_process_csv(g_api, meta, year, stats):
+    def _fake_process_csv(g_api, meta, year, stats, _lists):
         stats.sets_imported += 1
         stats.total_tracks += 11
         return "imported"
@@ -94,7 +95,7 @@ def test_main_posts_single_warn_finding_when_sets_failed(monkeypatch) -> None:
     drive = SimpleNamespace(list_files=MagicMock(return_value=[fake_file]))
     g = SimpleNamespace(drive=drive)
 
-    def _fake_process_csv(g_api, meta, year, stats):
+    def _fake_process_csv(g_api, meta, year, stats, _lists):
         stats.sets_imported += 1
         stats.sets_failed += 1
         return "imported"
@@ -718,7 +719,7 @@ def test_main_flow_continues_after_single_file_failure(monkeypatch) -> None:
 
     call_count = 0
 
-    def _fake_process_csv(g_api, meta, year, stats):
+    def _fake_process_csv(g_api, meta, year, stats, _lists):
         nonlocal call_count
         call_count += 1
         if meta["id"] == "f-1":
@@ -853,7 +854,7 @@ def test_flow_level_failure_after_import_is_not_counted_as_failed(monkeypatch):
     g = SimpleNamespace(drive=drive)
     captured: dict = {}
 
-    def _fake_process_csv(g_api, meta, year, stats):
+    def _fake_process_csv(g_api, meta, year, stats, _lists):
         stats.sets_imported += 1
         captured["stats"] = stats
         raise RuntimeError("prefect task wrapper blew up")
@@ -889,7 +890,7 @@ def test_flow_level_failure_before_import_still_counts_as_failed(monkeypatch):
     g = SimpleNamespace(drive=drive)
     captured: dict = {}
 
-    def _fake_process_csv(g_api, meta, year, stats):
+    def _fake_process_csv(g_api, meta, year, stats, _lists):
         captured["stats"] = stats
         raise RuntimeError("never imported")
 
@@ -1004,6 +1005,7 @@ def test_spotify_failed_moves_when_sync_returns_not_ok(monkeypatch):
             label="2024-01-01 Venue",
             g=SimpleNamespace(),
             stats=stats,
+            lists=FakeLists(),
         )
 
     assert stats.spotify_failed == 1
@@ -1030,6 +1032,7 @@ def test_a_client_that_will_not_build_is_logged_and_counted(monkeypatch):
             label="2024-01-01 Venue",
             g=SimpleNamespace(),
             stats=stats,
+            lists=FakeLists(),
         )
 
     assert stats.spotify_failed == 1
@@ -1112,6 +1115,7 @@ def _sync_one(stats, **patches):
             label="2024-01-01 Venue",
             g=SimpleNamespace(),
             stats=stats,
+            lists=FakeLists(),
         )
     return mock_log
 
@@ -1172,7 +1176,7 @@ def _flow_with_expired_token(monkeypatch, *, api_url: str):
     g = SimpleNamespace(drive=SimpleNamespace(list_files=MagicMock(return_value=[])))
     seen_sp = []
 
-    def fake_repair(_g, *, sp, td, skip):  # noqa: ARG001
+    def fake_repair(_g, _lists, *, sp, td, skip):  # noqa: ARG001
         seen_sp.append(sp)
         return RepairResult()
 

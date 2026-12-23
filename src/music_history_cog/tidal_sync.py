@@ -5,39 +5,39 @@ the TIDAL radio playlist, and the owner's TIDAL playlists are pushed to the
 Kaiano API. Every step here is independent of Spotify's: a TIDAL failure is
 counted on its own and never stops the Spotify sync, nor the reverse.
 
-Tracks are found on TIDAL by artist and title. Where the sheet has the
-track's length, a result counts only if TIDAL's duration is within
-:data:`LENGTH_TOLERANCE_SECONDS` of it, so a track Spotify could not find can
-still be found here, by length; Spotify's matches are never changed by
-TIDAL's.
+A song is found on TIDAL by its artist and title: both must match, as
+:func:`mini_app_polis.music.match_level` judges it (a featured artist, ``&``,
+punctuation and a version such as ``- Radio Edit`` aside). Where several do,
+the closest title comes first and then the one nearest the sheet's length: the
+length chooses between matches and never refuses one, since a set can be played
+from a different edit than the one TIDAL has.
 """
 
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass
 
 from mini_app_polis import logger as logger_mod
 from mini_app_polis.api.contract import TidalPlaylistIngest, TidalPlaylistsIngest
 from mini_app_polis.environment import api_base_url, env_var_name
+from mini_app_polis.music import MatchLevel, match_level
 from mini_app_polis.tidal import (
     TidalAPI,
+    TidalPlaylist,
     TidalTokenExpired,
     TidalTrack,
     missing_tidal_credentials,
 )
 
 from .api_client import api_client
+from .playlists import Playlist, Playlists
 
 log = logger_mod.get_logger()
 
 #: The owner's refresh token, needed for every playlist write. The client
 #: credentials are mini_app_polis.tidal's missing_tidal_credentials().
 REFRESH_TOKEN_ENV = "TIDAL_REFRESH_TOKEN"
-
-#: How far TIDAL's duration may be from the sheet's length for a match.
-LENGTH_TOLERANCE_SECONDS = 3.0
 
 DEFAULT_PLAYLIST_DESCRIPTION = (
     "Generated automatically by Deejay Marvel Automation Tools. "
@@ -59,6 +59,8 @@ class TidalOutcome:
     detail: str = ""
     #: A set playlist was created rather than refilled.
     created: bool = False
+    #: A set playlist was given its songs, created or refilled.
+    filled: bool = False
     #: TIDAL refused the refresh token: nothing works until the owner signs
     #: in again, so the run reports that once.
     token_expired: bool = False
@@ -117,13 +119,8 @@ def get_tidal_client() -> TidalAPI | None:
 
 # ── Matching ───────────────────────────────────────────────────────────────
 
-_PARENS = re.compile(r"[\(\[].*?[\)\]]")
-_NON_WORD = re.compile(r"[^0-9a-z]+")
-
-
-def _normalize(text: str) -> str:
-    """Lower case, without bracketed parts and punctuation."""
-    return _NON_WORD.sub(" ", _PARENS.sub(" ", text.lower())).strip()
+#: The levels at which TIDAL's track is the set's song, best first.
+_MATCHES = (MatchLevel.EXACT, MatchLevel.LIKELY)
 
 
 def parse_length(value: object) -> float | None:
@@ -148,59 +145,89 @@ def parse_length(value: object) -> float | None:
 
 
 def pick_track(
-    candidates: list[TidalTrack], title: str, length: float | None
+    candidates: list[TidalTrack], artist: str, title: str, length: float | None
 ) -> TidalTrack | None:
-    """The first candidate that is this track, best first.
+    """The candidate that is this song, or None when none is.
 
-    The title must match (either containing the other, once normalized).
-    With a length, TIDAL's duration must also be within the tolerance; a
-    candidate with no duration cannot be checked and does not count.
+    Its artist and title must both match (:data:`_MATCHES`): a closer title
+    wins, then the duration nearest ``length``, then TIDAL's own order. A
+    candidate with no duration comes after those with one.
     """
-    wanted = _normalize(title)
-    if not wanted:
-        return None
+    best: TidalTrack | None = None
+    best_rank: tuple[int, float] | None = None
     for track in candidates:
-        found = _normalize(track.title)
-        if not found or (wanted not in found and found not in wanted):
+        name = f"{track.title} ({track.version})" if track.version else track.title
+        level = match_level((title, artist), (name, ", ".join(track.artists)))
+        if level not in _MATCHES or not track.artists:
             continue
-        if length is not None and (
-            track.duration_seconds is None
-            or abs(track.duration_seconds - length) > LENGTH_TOLERANCE_SECONDS
-        ):
-            continue
-        return track
-    return None
+        off = 0.0
+        if length is not None:
+            seconds = track.duration_seconds
+            off = float("inf") if seconds is None else abs(seconds - length)
+        rank = (_MATCHES.index(level), off)
+        if best_rank is None or rank < best_rank:
+            best, best_rank = track, rank
+    return best
 
 
 def find_track(td: TidalAPI, artist: str, title: str, length: object) -> str | None:
     """The TIDAL track id for one sheet row, or None when there is no match."""
     candidates = td.search_tracks(f"{artist} {title}")
-    track = pick_track(candidates, title, parse_length(length))
+    track = pick_track(candidates, artist, title, parse_length(length))
     return track.id if track else None
 
 
 # ── Playlists ──────────────────────────────────────────────────────────────
 
 
+class TidalPlaylists:
+    """TIDAL, as :class:`~music_history_cog.playlists.Playlists` needs it."""
+
+    def __init__(self, td: TidalAPI) -> None:
+        self._td = td
+
+    @staticmethod
+    def _playlist(raw: TidalPlaylist) -> Playlist:
+        return Playlist(raw.id, raw.name, raw.description, raw.tracks_total, raw)
+
+    def listing(self) -> list[Playlist]:
+        """Every playlist the owner's account owns."""
+        return [self._playlist(p) for p in self._td.owned_playlists()]
+
+    def read(self, playlist_id: str) -> Playlist:
+        """One playlist as it is now."""
+        return self._playlist(self._td.get_playlist(playlist_id))
+
+    def create(self, name: str, description: str) -> str:
+        """Create a playlist; its id."""
+        return self._td.create_playlist(name, description)
+
+    def clear(self, playlist_id: str) -> None:
+        """Take every song off a playlist."""
+        self._td.clear_playlist(playlist_id)
+
+    def add(self, playlist_id: str, track_ids: list[str]) -> None:
+        """Add songs to a playlist, in order."""
+        self._td.add_tracks(playlist_id, track_ids)
+
+    def describe(self, playlist_id: str, description: str) -> None:
+        """Set a playlist's description."""
+        self._td.update_playlist_description(playlist_id, description)
+
+
 def create_tidal_playlist_for_set(
-    td: TidalAPI, set_name: str, track_ids: list[str]
+    playlists: Playlists, set_name: str, track_ids: list[str]
 ) -> TidalOutcome:
-    """Create the set's playlist, or refill it if it exists."""
+    """Give the set's playlist its songs, creating it if there is none. As
+    spotify_sync.create_spotify_playlist_for_file, for TIDAL."""
     if not track_ids:
         return TidalOutcome.success()
-    unique = list(dict.fromkeys(track_ids))
     try:
-        existing = td.find_playlist_by_name(set_name)
-        if existing is not None:
-            td.clear_playlist(existing.id)
-            td.add_tracks(existing.id, unique)
-            return TidalOutcome.success()
-        playlist_id = td.create_playlist(set_name, DEFAULT_PLAYLIST_DESCRIPTION)
-        td.add_tracks(playlist_id, unique)
-        return TidalOutcome(True, created=True)
+        new = playlists.fill(set_name, track_ids, DEFAULT_PLAYLIST_DESCRIPTION)
     except Exception as e:
         log.error("Failed creating/updating TIDAL playlist '%s': %s", set_name, e)
         return TidalOutcome.failure(e)
+    return TidalOutcome(True, created=new, filled=True)
 
 
 def update_tidal_radio_playlist(td: TidalAPI, track_ids: list[str]) -> TidalOutcome:
@@ -226,7 +253,12 @@ def update_tidal_radio_playlist(td: TidalAPI, track_ids: list[str]) -> TidalOutc
 
 
 def sync_set_to_tidal(
-    td: TidalAPI, set_name: str, tracks: list[dict], *, feed_radio: bool = True
+    td: TidalAPI,
+    set_name: str,
+    tracks: list[dict],
+    *,
+    playlists: Playlists,
+    feed_radio: bool = True,
 ) -> TidalOutcome:
     """Find each track on TIDAL and publish the set's playlist.
 
@@ -248,15 +280,18 @@ def sync_set_to_tidal(
                 not_found += 1
         log.info("%s: %d found on TIDAL, %d not found", set_name, len(found), not_found)
 
-        per_set = create_tidal_playlist_for_set(td, set_name, found)
+        per_set = create_tidal_playlist_for_set(playlists, set_name, found)
         if not per_set.ok or not per_set.created or not feed_radio:
             return per_set
         radio = update_tidal_radio_playlist(td, found)
+        if radio_id := radio_playlist_id():
+            playlists.refresh(radio_id)
         if not radio.ok:
             return TidalOutcome(
                 False,
                 f"radio: {radio.detail}",
                 created=True,
+                filled=True,
                 token_expired=radio.token_expired,
             )
         return per_set
@@ -265,8 +300,10 @@ def sync_set_to_tidal(
         return TidalOutcome.failure(e)
 
 
-def push_tidal_playlists_to_api(td: TidalAPI) -> tuple[int, int] | None:
-    """Push the owner's TIDAL playlists to the API.
+def push_tidal_playlists_to_api(
+    td: TidalAPI, playlists: Playlists
+) -> tuple[int, int] | None:
+    """Push the owner's TIDAL playlists, as the run holds them, to the API.
 
     ``(upserted, unchanged)``, or None when ``KAIANO_API_BASE_URL`` is unset.
     Raises on any failure, as push_playlists_to_api does for Spotify.
@@ -289,7 +326,7 @@ def push_tidal_playlists_to_api(td: TidalAPI) -> tuple[int, int] | None:
                 last_modified_at=p.last_modified_at,
                 owner_id=owner_id,
             )
-            for p in td.owned_playlists()
+            for p in (playlist.raw for playlist in playlists.all())
             if p.id and p.name
         ]
     )

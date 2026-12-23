@@ -122,9 +122,10 @@ trigger that arrives after its files were already handled finds nothing.
      4. **Archive** the CSV into the year's `Archive` folder.
      5. **Spotify:** the set's own playlist; if that playlist was newly
         created, its tracks also go on the radio playlist.
-     6. **TIDAL:** the same, on TIDAL, independently: a track is matched by
-        artist and title, and by the sheet's length (within three seconds)
-        where it has one.
+     6. **TIDAL:** the same, on TIDAL, independently: a track is matched when
+        its artist and its title both match. Where several do, the closest
+        title comes first and then the one nearest the sheet's length, which
+        only chooses between matches and never refuses one.
 3. **Repair pass** over recent sets (below), then **SwingStation**: the
    newest sets the API holds without a SwingStation link are published from
    their Spotify playlist (dry run first), two a sweep, working back through
@@ -134,6 +135,13 @@ trigger that arrives after its files were already handled finds nothing.
    `POST /v1/tidal/playlists`, every sweep that has TIDAL's.
 5. **One run report.**
 
+**One read of each list.** The set sheets in Drive, the sets the API holds and
+the playlists on each music service are each read once a sweep, the first time
+a step needs them (`run_lists.py`). Every step works from that copy and puts
+its own changes in it, so a set repaired early in the sweep is there to publish
+later in it. A list that cannot be read stops the steps that need it, and no
+others. A new music service adds its playlists in one place, there.
+
 **Ingest before archive.** A CSV leaves the drop zone only once the API has
 its set. If the ingest fails (an API error, no base URL, no client), the
 sheet just uploaded is deleted and the CSV renamed `FAILED_`; the next run
@@ -141,10 +149,28 @@ strips the prefix and imports it from scratch. A filename without a venue,
 or a sheet with no tracks, has nothing to send and is archived.
 
 **The radio follows the set playlist.** A set's tracks are appended to the
-radio playlist only when its own playlist is created — never when an existing
-one is refilled — so a set reaches the radio once. If the radio update fails
-after the set playlist was created, the run warns and the radio update is not
-retried.
+radio playlist only when its own playlist is new and has all of its songs —
+never when an existing one is refilled — so a set reaches the radio once. If
+the radio update fails after the set playlist was finished, the run warns and
+the radio update is not retried.
+
+### Unfinished playlists
+
+A playlist's songs go on in several requests, and any of them can fail, or the
+run can stop between two. So on both services a set's playlist says in its own
+description that it is unfinished before its songs change, and stops saying it
+once they are all in (`playlists.py`):
+
+- `Songs are still being added.` — a new set's playlist. When the repair pass
+  finishes it, its songs go on the radio playlist, for the first time.
+- `Songs are being updated.` — one being filled again. The radio is left alone.
+
+The repair pass treats such a playlist as owed and fills it again. Until then
+it is not published to SwingStation, and nothing else changes its description.
+The mark is the only record, so it holds however the run ended.
+
+`scripts/list_short_playlists.py` finds playlists left short before they said
+so, and with `--apply` marks them for the repair pass.
 
 ### Repair pass
 
@@ -156,8 +182,8 @@ stored:
 | Job | Done when | Repair |
 |-----|-----------|--------|
 | API set | `GET /v1/sets` lists a set whose `source_file` is the sheet's name | Ingest from the sheet |
-| Set playlist | The Spotify account has a playlist of that name | Build it from the sheet; as a new playlist, it feeds the radio |
-| TIDAL playlist | The owner's TIDAL account has a playlist of that name | Build it from the sheet; it never feeds the TIDAL radio |
+| Set playlist | The Spotify account has a finished playlist of that name | Build it from the sheet; as a new playlist, it feeds the radio |
+| TIDAL playlist | The owner's TIDAL account has a finished playlist of that name | Build it from the sheet; it feeds the TIDAL radio only when it finishes a new set's own |
 
 - **Window:** sheets in the year folders dated within `REPAIR_LOOKBACK_DAYS`
   (183, about six months).

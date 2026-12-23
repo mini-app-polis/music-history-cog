@@ -88,6 +88,11 @@ none of whose tracks match is skipped without taking a slot
 there are, they never stop the backfill. A set with no songs in its sheet is
 passed over uncounted.
 
+Set playlists from before songs were matched by artist can hold the right title
+by the wrong artist. `scripts/rematch_tidal.py --out ~/tidal-rematch` matches
+them all again and writes what would change to `tidal_rematch.csv` there; with
+`--apply` it fills the playlists that differ. The radio is not touched.
+
 TIDAL is independent of Spotify: its failures count as `tidal_failed`, and a
 refused token as `tidal_token_expired` (reported once per run, with the
 sign-in link), never as Spotify's.

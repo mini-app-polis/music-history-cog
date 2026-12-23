@@ -83,7 +83,7 @@ def test_a_set_whose_spotify_sync_failed_gets_its_playlist_next_run(
     result = handler(_event())
 
     assert result == {"batchItemFailures": []}
-    playlist = catalog.find_playlist_by_name(name)
+    playlist = catalog.named(name)
     assert playlist is not None and playlist["uris"] == [LEAVE, ADORN]
     assert catalog.playlists["pl-radio"]["uris"] == [LEAVE, ADORN]
     assert api.bodies("/v1/ingest") == []  # the API already had it
@@ -104,13 +104,13 @@ def test_the_full_story_fail_then_heal(
 
     handler(_event("msg-1"))
 
-    assert catalog.find_playlist_by_name(name) is None
+    assert catalog.named(name) is None
     assert api.severities() == ["WARN"]
     assert google.drive.names_in(SOURCE_FOLDER) == []  # imported and archived
 
     handler(_event("msg-2"))
 
-    assert catalog.find_playlist_by_name(name)["uris"] == [LEAVE, ADORN]
+    assert catalog.named(name)["uris"] == [LEAVE, ADORN]
     assert catalog.playlists["pl-radio"]["uris"] == [LEAVE, ADORN]
     assert len(api.bodies("/v1/ingest")) == 1
     assert api.severities() == ["WARN", "SUCCESS"]
@@ -160,7 +160,7 @@ def test_sets_older_than_the_lookback_are_not_ingested_but_get_a_playlist(
     # The lookback bounds the API ingest check only; the playlist backfill
     # reaches the whole history, and a backfilled playlist feeds no radio.
     assert api.bodies("/v1/ingest") == []
-    assert catalog.find_playlist_by_name(name) is not None
+    assert catalog.named(name) is not None
     assert [a for a in catalog.added if a[0] == "pl-radio"] == []
 
 
@@ -224,7 +224,7 @@ def test_sets_that_match_nothing_never_stop_the_backfill(
 
     handler(_event())
 
-    assert catalog.find_playlist_by_name(older) is not None
+    assert catalog.named(older) is not None
     assert "6 repairs unmatched" in api.reports()[0]["description"]
 
 
@@ -250,9 +250,9 @@ def test_empty_sets_are_neither_errors_nor_counted(
 
     assert api.bodies("/v1/ingest") == []
     for name in names:
-        assert catalog.find_playlist_by_name(name) is None
-        assert tidal_catalog.find_playlist_by_name(name) is None
-    assert catalog.find_playlist_by_name(real) is not None
+        assert catalog.named(name) is None
+        assert tidal_catalog.named(name) is None
+    assert catalog.named(real) is not None
     assert api.severities() == ["SUCCESS"]
     description = api.reports()[0]["description"]
     assert "unmatched" not in description
@@ -283,8 +283,8 @@ def test_two_sets_on_one_day_each_get_their_own(
     handler(_event("msg-2"))
 
     for name in names:
-        assert catalog.find_playlist_by_name(name) is not None
-        assert tidal_catalog.find_playlist_by_name(name) is not None
+        assert catalog.named(name) is not None
+        assert tidal_catalog.named(name) is not None
 
 
 def test_sets_told_apart_by_a_detail_share_their_venue(
@@ -301,7 +301,7 @@ def test_sets_told_apart_by_a_detail_share_their_venue(
     sent = {b["source_file"]: b["venue"] for b in api.bodies("/v1/ingest")}
     assert sent == dict.fromkeys(names, "MADjam")
     for name in names:
-        assert catalog.find_playlist_by_name(name) is not None
+        assert catalog.named(name) is not None
 
 
 def test_play_times_reach_the_api_from_a_play_time_column(
@@ -383,7 +383,7 @@ def test_a_radio_failure_after_creation_is_reported_and_not_retried(
 
     handler(_event("msg-1"))
 
-    assert catalog.find_playlist_by_name(name)["uris"] == [LEAVE, ADORN]
+    assert catalog.named(name)["uris"] == [LEAVE, ADORN]
     assert catalog.playlists["pl-radio"]["uris"] == []
     assert api.severities() == ["WARN"]
     assert "radio: " in api.reports()[0]["description"]
@@ -450,9 +450,11 @@ def test_repairs_stop_at_the_deadline_and_the_rest_wait_for_the_next_run(
 @pytest.fixture
 def tidal_catalog(tidal: FakeTidal) -> FakeTidal:
     tidal.catalog["Bruno Mars Leave The Door Open"] = [
-        TidalTrack("t-leave", "Leave The Door Open", None, 242.0, None)
+        TidalTrack("t-leave", "Leave The Door Open", None, 242.0, None, ("Bruno Mars",))
     ]
-    tidal.catalog["Miguel Adorn"] = [TidalTrack("t-adorn", "Adorn", None, 193.0, None)]
+    tidal.catalog["Miguel Adorn"] = [
+        TidalTrack("t-adorn", "Adorn", None, 193.0, None, ("Miguel",))
+    ]
     return tidal
 
 
@@ -471,7 +473,7 @@ def test_a_set_without_a_tidal_playlist_gets_one_without_feeding_the_radio(
 
     handler(_event())
 
-    playlist = tidal_catalog.find_playlist_by_name(name)
+    playlist = tidal_catalog.named(name)
     assert playlist is not None
     assert tidal_catalog.playlists[playlist.id]["tracks"] == ["t-leave", "t-adorn"]
     assert tidal_catalog.playlists["td-radio"]["tracks"] == []
@@ -499,9 +501,9 @@ def test_the_backfill_reaches_back_to_its_date_beyond_the_lookback(
 
     handler(_event())
 
-    assert tidal_catalog.find_playlist_by_name(old) is not None
-    assert tidal_catalog.find_playlist_by_name(too_old) is None
-    assert catalog.find_playlist_by_name(old) is None
+    assert tidal_catalog.named(old) is not None
+    assert tidal_catalog.named(too_old) is None
+    assert catalog.named(old) is None
 
 
 def test_the_tidal_backfill_has_its_own_cap_newest_first(
@@ -557,7 +559,7 @@ def test_lengths_stored_as_hours_still_match_on_tidal(
 
     handler(_event())
 
-    playlist = tidal_catalog.find_playlist_by_name(name)
+    playlist = tidal_catalog.named(name)
     assert playlist is not None
     assert tidal_catalog.playlists[playlist.id]["tracks"] == ["t-leave", "t-adorn"]
 
@@ -656,8 +658,8 @@ def test_a_spotify_rate_limit_skips_spotify_and_tidal_carries_on(
     result = handler(_event())
 
     assert result == {"batchItemFailures": []}
-    assert catalog.find_playlist_by_name(name) is None
-    assert tidal_catalog.find_playlist_by_name(name) is not None
+    assert catalog.named(name) is None
+    assert tidal_catalog.named(name) is not None
     assert api.bodies("/v1/spotify/playlists") == []  # no snapshot attempted
     [report] = api.reports()
     assert api.severities() == ["SUCCESS"]

@@ -8,10 +8,12 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from fakes import FakeLists, FakeService
 from mini_app_polis.api.contract import SetListItem
 from mini_app_polis.swingstation import SwingStationEvent
 
 from music_history_cog import rematch
+from music_history_cog.playlists import UNFINISHED_REFILL, Playlist
 from music_history_cog.repair import SetSheet
 from music_history_cog.spotify_sync import SyncOutcome
 
@@ -48,30 +50,35 @@ def world(monkeypatch):
             start_time=dt.time(20, 0),
         ),
     }
-    monkeypatch.setattr(rematch, "recent_set_sheets", lambda *_a: sheets)
-    monkeypatch.setattr(rematch, "_held_sets", lambda: held)
     monkeypatch.setattr(rematch, "read_tracks_from_sheet", lambda *_a: tracks)
     monkeypatch.setattr(rematch, "shared_deadline_passed", lambda: False)
     refills: list[tuple[str, list[str]]] = []
     monkeypatch.setattr(
         rematch,
         "create_spotify_playlist_for_file",
-        lambda _sp, name, uris: refills.append((name, uris)) or SyncOutcome(True),
+        lambda _playlists, name, uris: (
+            refills.append((name, uris)) or SyncOutcome(True)
+        ),
     )
     sp = MagicMock()
-    sp.find_playlist_by_name.side_effect = lambda name: {"id": f"pl-{name[8:10]}"}
+    service = FakeService(*(Playlist(f"pl-{s.name[8:10]}", s.name) for s in sheets))
     sp.search_track.side_effect = lambda artist, _title: f"spotify:track:{artist[:5]}"
     sp.playlist_track_uris.return_value = ["spotify:track:Bruno"]
     ss = MagicMock()
     ss.events.return_value = [
         SwingStationEvent("e1", "TC Rebels", "local event", "Saint Paul", "US")
     ]
-    return SimpleNamespace(sheets=sheets, sp=sp, ss=ss, refills=refills)
+    lists = FakeLists(sheets, held=held, spotify=service)
+    return SimpleNamespace(sheets=sheets, sp=sp, ss=ss, refills=refills, lists=lists)
 
 
 def test_a_set_that_gains_tracks_is_refilled_and_republished(world) -> None:
     result = rematch.rematch_sets(
-        SimpleNamespace(), sp=world.sp, ss=world.ss, on=dt.date(2026, 12, 15)
+        SimpleNamespace(),
+        world.lists,
+        sp=world.sp,
+        ss=world.ss,
+        on=dt.date(2026, 12, 15),
     )
 
     found = ["spotify:track:Bruno", "spotify:track:Migue"]
@@ -95,31 +102,41 @@ def test_a_set_with_nothing_new_is_left_alone(world) -> None:
         "spotify:track:Bruno",
         "spotify:track:Migue",
     ]
-    result = rematch.rematch_sets(SimpleNamespace(), sp=world.sp, ss=world.ss)
+    result = rematch.rematch_sets(
+        SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss
+    )
     assert (result.refilled, world.refills) == ([], [])
     world.ss.publish_social.assert_not_called()
 
 
 def test_without_swingstation_only_playlists_are_refilled(world) -> None:
-    result = rematch.rematch_sets(SimpleNamespace(), sp=world.sp, ss=None)
+    result = rematch.rematch_sets(SimpleNamespace(), world.lists, sp=world.sp, ss=None)
     assert len(result.refilled) == 2 and result.republished == []
 
 
-def test_a_missing_playlist_is_left_to_the_repair_pass(world) -> None:
-    world.sp.find_playlist_by_name.side_effect = lambda _n: None
-    result = rematch.rematch_sets(SimpleNamespace(), sp=world.sp, ss=world.ss)
+def test_a_missing_or_unfinished_playlist_is_left_to_the_repair_pass(world) -> None:
+    playlists = world.lists.service.playlists
+    del playlists["pl-12"]
+    playlists["pl-05"] = Playlist("pl-05", world.sheets[1].name, UNFINISHED_REFILL)
+    result = rematch.rematch_sets(
+        SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss
+    )
     assert result == rematch.RematchResult()
 
 
 def test_the_cap_limits_the_sets_searched(world, monkeypatch) -> None:
     monkeypatch.setattr(rematch.config, "REMATCH_MAX_PER_RUN", 1)
-    result = rematch.rematch_sets(SimpleNamespace(), sp=world.sp, ss=world.ss)
+    result = rematch.rematch_sets(
+        SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss
+    )
     assert result.refilled == [world.sheets[0].name]
 
 
 def test_the_deadline_stops_the_pass(world, monkeypatch) -> None:
     monkeypatch.setattr(rematch, "shared_deadline_passed", lambda: True)
-    result = rematch.rematch_sets(SimpleNamespace(), sp=world.sp, ss=world.ss)
+    result = rematch.rematch_sets(
+        SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss
+    )
     assert result == rematch.RematchResult()
 
 
@@ -129,7 +146,9 @@ def test_failures_are_named(world, monkeypatch) -> None:
         "create_spotify_playlist_for_file",
         lambda *_a: SyncOutcome(False, "refused"),
     )
-    result = rematch.rematch_sets(SimpleNamespace(), sp=world.sp, ss=world.ss)
+    result = rematch.rematch_sets(
+        SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss
+    )
     assert result.failed == [
         (world.sheets[0].name, "refill: refused"),
         (world.sheets[1].name, "refill: refused"),
@@ -138,7 +157,9 @@ def test_failures_are_named(world, monkeypatch) -> None:
 
 def test_a_republish_without_an_event_is_a_failure(world) -> None:
     world.ss.events.return_value = []
-    result = rematch.rematch_sets(SimpleNamespace(), sp=world.sp, ss=world.ss)
+    result = rematch.rematch_sets(
+        SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss
+    )
     assert result.failed == [
         (world.sheets[0].name, "republish: venue TC Rebels has no event")
     ]
@@ -146,15 +167,16 @@ def test_a_republish_without_an_event_is_a_failure(world) -> None:
 
 def test_a_refused_republish_is_a_named_failure(world) -> None:
     world.ss.publish_social.side_effect = RuntimeError("spotify_unreadable")
-    result = rematch.rematch_sets(SimpleNamespace(), sp=world.sp, ss=world.ss)
+    result = rematch.rematch_sets(
+        SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss
+    )
     assert result.failed == [(world.sheets[0].name, "RuntimeError: spotify_unreadable")]
     assert result.refilled == [world.sheets[0].name, world.sheets[1].name]
 
 
-def test_a_listing_failure_does_nothing(world, monkeypatch) -> None:
-    def boom(*_a):
-        raise RuntimeError("drive down")
-
-    monkeypatch.setattr(rematch, "recent_set_sheets", boom)
-    result = rematch.rematch_sets(SimpleNamespace(), sp=world.sp, ss=world.ss)
+def test_a_listing_failure_does_nothing(world) -> None:
+    world.lists.error = RuntimeError("drive down")
+    result = rematch.rematch_sets(
+        SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss
+    )
     assert result.failed == [("rematch", "listing: drive down")]

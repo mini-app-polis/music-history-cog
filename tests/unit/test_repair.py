@@ -7,8 +7,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from fakes import FakeLists
 
 from music_history_cog import config, repair
+from music_history_cog.playlists import UNFINISHED_NEW, UNFINISHED_REFILL, Playlist
 
 SONGS = [{"title": "Adorn", "artist": "Miguel"}]
 
@@ -46,63 +48,27 @@ def test_parse_set_name(name, expected) -> None:
     assert repair._parse_set_name(name) == expected
 
 
-def _file(id_, name, mime):
-    return SimpleNamespace(id=id_, name=name, mime_type=mime)
-
-
-def test_recent_set_sheets_reads_only_recent_dated_sheets_newest_first(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(config, "DJ_SETS_FOLDER_ID", "root")
-    folders = {
-        "root": [
-            _file("y25", "2025", repair.FOLDER_MIME),
-            _file("y26", "2026", repair.FOLDER_MIME),
-            _file("sum", "Summary", repair.FOLDER_MIME),
-        ],
-        "y25": [_file("old", "2025-12-31 NYE.csv", repair.SHEET_MIME)],
-        "y26": [
-            _file("a", "2026-05-01 Early.csv", repair.SHEET_MIME),
-            _file("b", "2026-09-01 Late.csv", repair.SHEET_MIME),
-            _file("c", "2026-08-01 Raw.csv", "text/csv"),  # not a sheet
-            _file("d", "2026-08-01_untitled", repair.SHEET_MIME),  # no venue
-            _file("e", "2026-01-01 Too Old.csv", repair.SHEET_MIME),
-        ],
-    }
-    drive = SimpleNamespace(list_files=lambda fid, **_k: folders[fid])
-
-    sheets = repair.recent_set_sheets(SimpleNamespace(drive=drive), dt.date(2026, 4, 1))
-
-    assert [s.name for s in sheets] == ["2026-09-01 Late", "2026-05-01 Early"]
-    assert sheets[0].venue == "Late"
-    assert sheets[0].sheet_id == "b"
-
-
 def test_nothing_recent_means_no_api_or_spotify_calls(monkeypatch) -> None:
-    monkeypatch.setattr(repair, "recent_set_sheets", lambda *_a: [])
-    client = MagicMock()
-    monkeypatch.setattr(repair, "api_client", lambda: client)
-    sp = MagicMock()
+    monkeypatch.setattr(repair, "api_base_url", lambda: "https://api.test")
+    lists = FakeLists()
 
-    result = repair.repair_recent_sets(SimpleNamespace(), sp=sp)
+    result = repair.repair_recent_sets(SimpleNamespace(), lists, sp=MagicMock())
 
     assert result == repair.RepairResult()
-    client.list_sets.assert_not_called()
-    sp.assert_not_called()
+    assert (lists.api_reads, lists.service.listings) == (0, 0)
 
 
 def test_skip_leaves_this_runs_sets_alone(monkeypatch) -> None:
     sheet = repair.SetSheet("s1", "2026-10-04 Today", dt.date(2026, 10, 4), "Today")
-    monkeypatch.setattr(repair, "recent_set_sheets", lambda *_a: [sheet])
-    client = MagicMock()
-    monkeypatch.setattr(repair, "api_client", lambda: client)
+    monkeypatch.setattr(repair, "api_base_url", lambda: "https://api.test")
+    lists = FakeLists([sheet])
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=None, skip={"2026-10-04 Today"}
+        SimpleNamespace(), lists, sp=None, skip={"2026-10-04 Today"}
     )
 
     assert result == repair.RepairResult()
-    client.list_sets.assert_not_called()
+    assert lists.api_reads == 0
 
 
 def test_today_is_the_sets_timezone(monkeypatch) -> None:
@@ -119,25 +85,24 @@ def test_today_is_the_sets_timezone(monkeypatch) -> None:
     assert repair.today() == dt.date(2026, 12, 23)
 
 
-def _tidal_sheets(monkeypatch, *days: int) -> list:
+def _tidal_sheets(monkeypatch, *days: int) -> FakeLists:
     sheets = [
         repair.SetSheet(f"s{d}", f"2026-10-0{d} Social", dt.date(2026, 10, d), "Social")
         for d in sorted(days, reverse=True)
     ]
-    monkeypatch.setattr(repair, "recent_set_sheets", lambda *_a: sheets)
     monkeypatch.setattr(repair, "api_base_url", lambda: "")
     monkeypatch.setattr(repair, "read_tracks_from_sheet", lambda *_a, **_k: SONGS)
     monkeypatch.setattr(repair, "shared_deadline_passed", lambda: False)
-    return sheets
+    return FakeLists(sheets)
 
 
 def test_a_failed_tidal_listing_is_reported_and_owes_nothing(monkeypatch) -> None:
-    _tidal_sheets(monkeypatch, 4)
+    lists = _tidal_sheets(monkeypatch, 4)
     td = MagicMock()
     td.owned_playlists.side_effect = RuntimeError("down")
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=None, td=td, on=dt.date(2026, 10, 5)
     )
 
     assert result.failed == [("tidal playlists", "listing: down")]
@@ -145,7 +110,7 @@ def test_a_failed_tidal_listing_is_reported_and_owes_nothing(monkeypatch) -> Non
 
 
 def test_tidal_job_failures_are_named(monkeypatch) -> None:
-    _tidal_sheets(monkeypatch, 3, 4)
+    lists = _tidal_sheets(monkeypatch, 3, 4)
     td = MagicMock()
     td.owned_playlists.return_value = []
     outcomes = iter(
@@ -159,7 +124,7 @@ def test_tidal_job_failures_are_named(monkeypatch) -> None:
     monkeypatch.setattr(repair, "sync_set_to_tidal", fake_sync)
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=None, td=td, on=dt.date(2026, 10, 5)
     )
 
     assert [what for _, what in result.failed] == [
@@ -171,13 +136,13 @@ def test_tidal_job_failures_are_named(monkeypatch) -> None:
 def test_a_refused_tidal_token_leaves_the_rest_pending(monkeypatch) -> None:
     from music_history_cog.tidal_sync import TidalOutcome
 
-    _tidal_sheets(monkeypatch, 2, 3, 4)
+    lists = _tidal_sheets(monkeypatch, 2, 3, 4)
     monkeypatch.setattr(repair.config, "TIDAL_REPAIR_MAX_PER_RUN", 3)
     td = MagicMock()
     td.owned_playlists.return_value = []
     calls: list[str] = []
 
-    def fake_sync(_td, name, _tracks, *, feed_radio):
+    def fake_sync(_td, name, _tracks, *, playlists, feed_radio):  # noqa: ARG001
         assert feed_radio is False
         calls.append(name)
         return TidalOutcome(False, "refused", token_expired=True)
@@ -185,7 +150,7 @@ def test_a_refused_tidal_token_leaves_the_rest_pending(monkeypatch) -> None:
     monkeypatch.setattr(repair, "sync_set_to_tidal", fake_sync)
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=None, td=td, on=dt.date(2026, 10, 5)
     )
 
     assert calls == ["2026-10-04 Social"]
@@ -197,35 +162,33 @@ def test_a_refused_tidal_token_leaves_the_rest_pending(monkeypatch) -> None:
 def test_a_not_ok_tidal_outcome_is_a_named_failure(monkeypatch) -> None:
     from music_history_cog.tidal_sync import TidalOutcome
 
-    _tidal_sheets(monkeypatch, 4)
+    lists = _tidal_sheets(monkeypatch, 4)
     td = MagicMock()
     td.owned_playlists.return_value = []
     monkeypatch.setattr(
         repair,
         "sync_set_to_tidal",
-        lambda *_a, **_k: TidalOutcome(False, "radio: x", created=True),
+        lambda *_a, **_k: TidalOutcome(False, "radio: x", created=True, filled=True),
     )
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=None, td=td, on=dt.date(2026, 10, 5)
     )
 
     assert result.tidal_published == ["2026-10-04 Social"]
     assert result.failed == [("2026-10-04 Social", "tidal playlist: radio: x")]
 
 
-def _old_and_new(monkeypatch) -> list:
+def _old_and_new(monkeypatch) -> FakeLists:
     """One set inside the lookback (Oct 2026) and one from 2018, far outside."""
     sheets = [
         repair.SetSheet("new", "2026-10-04 Social", dt.date(2026, 10, 4), "Social"),
         repair.SetSheet("old", "2018-05-01 Social", dt.date(2018, 5, 1), "Social"),
     ]
-    monkeypatch.setattr(repair, "recent_set_sheets", lambda *_a: sheets)
     monkeypatch.setattr(repair, "api_base_url", lambda: "")
     monkeypatch.setattr(repair, "read_tracks_from_sheet", lambda *_a, **_k: SONGS)
     monkeypatch.setattr(repair, "shared_deadline_passed", lambda: False)
-    monkeypatch.setattr(repair, "fetch_all_playlists", lambda _sp: [])
-    return sheets
+    return FakeLists(sheets)
 
 
 def test_spotify_backfills_past_the_lookback_without_feeding_the_radio(
@@ -233,18 +196,18 @@ def test_spotify_backfills_past_the_lookback_without_feeding_the_radio(
 ) -> None:
     from music_history_cog.spotify_sync import SyncOutcome
 
-    _old_and_new(monkeypatch)
+    lists = _old_and_new(monkeypatch)
     monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
     calls: list[tuple[str, bool]] = []
 
-    def fake_sync(_sp, name, _tracks, *, feed_radio):
+    def fake_sync(_sp, name, _tracks, *, playlists, feed_radio):  # noqa: ARG001
         calls.append((name, feed_radio))
-        return SyncOutcome(True, created=True)
+        return SyncOutcome(True, created=True, filled=True)
 
     monkeypatch.setattr(repair, "sync_set_to_spotify", fake_sync)
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=MagicMock(), on=dt.date(2026, 10, 5)
     )
 
     assert calls == [("2026-10-04 Social", True), ("2018-05-01 Social", False)]
@@ -254,19 +217,19 @@ def test_spotify_backfills_past_the_lookback_without_feeding_the_radio(
 def test_the_spotify_backfill_stops_at_its_start(monkeypatch) -> None:
     from music_history_cog.spotify_sync import SyncOutcome
 
-    _old_and_new(monkeypatch)
+    lists = _old_and_new(monkeypatch)
     monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(2026, 1, 1))
     calls: list[str] = []
     monkeypatch.setattr(
         repair,
         "sync_set_to_spotify",
         lambda _sp, name, _t, **_k: (
-            calls.append(name) or SyncOutcome(True, created=True)
+            calls.append(name) or SyncOutcome(True, created=True, filled=True)
         ),
     )
 
     repair.repair_recent_sets(
-        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=MagicMock(), on=dt.date(2026, 10, 5)
     )
 
     assert calls == ["2026-10-04 Social"]
@@ -275,7 +238,7 @@ def test_the_spotify_backfill_stops_at_its_start(monkeypatch) -> None:
 def test_a_set_nothing_matches_does_not_take_a_slot(monkeypatch) -> None:
     from music_history_cog.spotify_sync import SyncOutcome
 
-    _old_and_new(monkeypatch)
+    lists = _old_and_new(monkeypatch)
     monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
     monkeypatch.setattr(repair.config, "REPAIR_MAX_PER_RUN", 1)
 
@@ -286,12 +249,12 @@ def test_a_set_nothing_matches_does_not_take_a_slot(monkeypatch) -> None:
         # The newest set is a routines set: no track matches, no playlist.
         if name.startswith("2026"):
             return SyncOutcome.success()
-        return SyncOutcome(True, created=True)
+        return SyncOutcome(True, created=True, filled=True)
 
     monkeypatch.setattr(repair, "sync_set_to_spotify", fake_sync)
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=MagicMock(), on=dt.date(2026, 10, 5)
     )
 
     # The unmatched set is tried first, newest first, and the slot it did not
@@ -305,7 +268,7 @@ def test_a_set_nothing_matches_does_not_take_a_slot(monkeypatch) -> None:
 def test_unmatched_sets_never_stop_the_pass(monkeypatch) -> None:
     from music_history_cog.tidal_sync import TidalOutcome
 
-    _tidal_sheets(monkeypatch, 1, 2, 3, 4)
+    lists = _tidal_sheets(monkeypatch, 1, 2, 3, 4)
     td = MagicMock()
     td.owned_playlists.return_value = []
     # Every set but the oldest matches nothing: sets of dancers' names, say.
@@ -313,12 +276,12 @@ def test_unmatched_sets_never_stop_the_pass(monkeypatch) -> None:
         repair,
         "sync_set_to_tidal",
         lambda _td, name, *_a, **_k: TidalOutcome(
-            True, created=name.startswith("2026-10-01")
+            True, filled=name.startswith("2026-10-01")
         ),
     )
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=None, td=td, on=dt.date(2026, 10, 5)
     )
 
     assert result.unmatched == [
@@ -339,11 +302,9 @@ def test_unmatched_sets_never_stop_the_pass(monkeypatch) -> None:
     ids=["empty", "blank row", "no artist"],
 )
 def test_a_set_with_no_songs_is_owed_nothing(monkeypatch, rows) -> None:
-    _tidal_sheets(monkeypatch, 4)
+    lists = _tidal_sheets(monkeypatch, 4)
     monkeypatch.setattr(repair, "read_tracks_from_sheet", lambda *_a, **_k: rows)
     monkeypatch.setattr(repair, "api_base_url", lambda: "https://api.test")
-    monkeypatch.setattr(repair, "_ingested_names", lambda _since: set())
-    monkeypatch.setattr(repair, "fetch_all_playlists", lambda _sp: [])
     client, spotify, tidal = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(repair, "api_client", lambda: client)
     monkeypatch.setattr(repair, "sync_set_to_spotify", spotify)
@@ -352,7 +313,7 @@ def test_a_set_with_no_songs_is_owed_nothing(monkeypatch, rows) -> None:
     td.owned_playlists.return_value = []
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=MagicMock(), td=td, on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=MagicMock(), td=td, on=dt.date(2026, 10, 5)
     )
 
     assert result == repair.RepairResult()
@@ -364,7 +325,7 @@ def test_a_set_with_no_songs_is_owed_nothing(monkeypatch, rows) -> None:
 def test_a_sheet_that_cannot_be_read_is_a_failure_not_an_empty_set(
     monkeypatch,
 ) -> None:
-    _tidal_sheets(monkeypatch, 4)
+    lists = _tidal_sheets(monkeypatch, 4)
 
     def unreadable(*_a, **_k):
         raise RuntimeError("403")
@@ -374,7 +335,7 @@ def test_a_sheet_that_cannot_be_read_is_a_failure_not_an_empty_set(
     td.owned_playlists.return_value = []
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=None, td=td, on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=None, td=td, on=dt.date(2026, 10, 5)
     )
 
     assert result.failed == [("2026-10-04 Social", "tidal playlist: 403")]
@@ -397,34 +358,28 @@ def _limited(monkeypatch, *, from_call: int = 0) -> list[int]:
 
 
 def test_a_rate_limited_listing_is_not_a_failure(monkeypatch) -> None:
-    _old_and_new(monkeypatch)
+    lists = _old_and_new(monkeypatch)
     monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
     _limited(monkeypatch)
     sp = MagicMock()
-    listed: list[object] = []
     synced: list[str] = []
-
-    def refused(client):
-        listed.append(client)
-        raise RuntimeError("Spotify rate limit while listing playlists")
-
-    monkeypatch.setattr(repair, "fetch_all_playlists", refused)
+    refused = RuntimeError("Spotify rate limit while listing playlists")
+    lists.service.fail("listing", refused)
     monkeypatch.setattr(
         repair, "sync_set_to_spotify", lambda _sp, name, *_a, **_k: synced.append(name)
     )
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=sp, on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=sp, on=dt.date(2026, 10, 5)
     )
 
-    assert listed == [sp]
     assert synced == []
     assert result.failed == []
     assert result.published == []
 
 
 def test_no_playlist_job_runs_while_rate_limited(monkeypatch) -> None:
-    _old_and_new(monkeypatch)
+    lists = _old_and_new(monkeypatch)
     monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
     _limited(monkeypatch)
     synced: list[str] = []
@@ -433,7 +388,7 @@ def test_no_playlist_job_runs_while_rate_limited(monkeypatch) -> None:
     )
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=MagicMock(), on=dt.date(2026, 10, 5)
     )
 
     assert synced == []
@@ -444,7 +399,7 @@ def test_no_playlist_job_runs_while_rate_limited(monkeypatch) -> None:
 def test_a_limit_that_starts_mid_pass_leaves_the_rest_pending(monkeypatch) -> None:
     from music_history_cog.spotify_sync import SyncOutcome
 
-    _old_and_new(monkeypatch)
+    lists = _old_and_new(monkeypatch)
     monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
     # Free for the listing and the first job's start; refused after it.
     _limited(monkeypatch, from_call=1)
@@ -457,7 +412,7 @@ def test_a_limit_that_starts_mid_pass_leaves_the_rest_pending(monkeypatch) -> No
     monkeypatch.setattr(repair, "sync_set_to_spotify", fake_sync)
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=MagicMock(), on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=MagicMock(), on=dt.date(2026, 10, 5)
     )
 
     assert synced == ["2026-10-04 Social"]
@@ -468,7 +423,7 @@ def test_a_limit_that_starts_mid_pass_leaves_the_rest_pending(monkeypatch) -> No
 def test_tidal_carries_on_while_spotify_is_rate_limited(monkeypatch) -> None:
     from music_history_cog.tidal_sync import TidalOutcome
 
-    _old_and_new(monkeypatch)
+    lists = _old_and_new(monkeypatch)
     monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
     monkeypatch.setattr(repair.config, "TIDAL_BACKFILL_FROM", dt.date(1990, 1, 1))
     _limited(monkeypatch)
@@ -477,12 +432,70 @@ def test_tidal_carries_on_while_spotify_is_rate_limited(monkeypatch) -> None:
     monkeypatch.setattr(
         repair,
         "sync_set_to_tidal",
-        lambda _td, _name, *_a, **_k: TidalOutcome(True, created=True),
+        lambda _td, _name, *_a, **_k: TidalOutcome(True, created=True, filled=True),
     )
 
     result = repair.repair_recent_sets(
-        SimpleNamespace(), sp=MagicMock(), td=td, on=dt.date(2026, 10, 5)
+        SimpleNamespace(), lists, sp=MagicMock(), td=td, on=dt.date(2026, 10, 5)
     )
 
     assert result.tidal_published == ["2026-10-04 Social", "2018-05-01 Social"]
     assert result.failed == []
+
+
+# ── Unfinished playlists ─────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("mark", "created"), [(UNFINISHED_NEW, True), (UNFINISHED_REFILL, False)]
+)
+def test_an_unfinished_playlist_is_owed_and_reported_once_filled(
+    monkeypatch, mark, created
+) -> None:
+    from music_history_cog.spotify_sync import SyncOutcome
+
+    lists = _old_and_new(monkeypatch)
+    monkeypatch.setattr(repair.config, "SPOTIFY_BACKFILL_FROM", dt.date(1990, 1, 1))
+    for playlist in (
+        Playlist("a", "2026-10-04 Social", "Set history"),
+        Playlist("b", "2018-05-01 Social", f"{mark} Set history"),
+    ):
+        lists.service.playlists[playlist.id] = playlist
+    synced: list[str] = []
+    monkeypatch.setattr(
+        repair,
+        "sync_set_to_spotify",
+        lambda _sp, name, *_a, **_k: (
+            synced.append(name) or SyncOutcome(True, created=created, filled=True)
+        ),
+    )
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), lists, sp=MagicMock(), on=dt.date(2026, 10, 5)
+    )
+
+    assert synced == ["2018-05-01 Social"]
+    assert result.published == ["2018-05-01 Social"]
+    assert result.unmatched == []
+
+
+def test_a_repaired_ingest_is_put_in_the_runs_sets(monkeypatch) -> None:
+    lists = _old_and_new(monkeypatch)
+    monkeypatch.setattr(repair, "api_base_url", lambda: "https://api.test")
+    client = MagicMock()
+    client.ingest.return_value = SimpleNamespace(
+        set_id="00000000-0000-4000-8000-000000000009", tracks_created=1
+    )
+    monkeypatch.setattr(repair, "api_client", lambda: client)
+
+    result = repair.repair_recent_sets(
+        SimpleNamespace(), lists, sp=None, on=dt.date(2026, 10, 5)
+    )
+
+    assert result.ingested == ["2026-10-04 Social"]
+    [item] = lists.recorded
+    assert (item.source_file, item.venue, item.track_count) == (
+        "2026-10-04 Social",
+        "Social",
+        1,
+    )
