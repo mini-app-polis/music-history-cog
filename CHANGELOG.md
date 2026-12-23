@@ -1,3 +1,11 @@
+## [1.19.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.19.0...v1.19.1) (2026-12-23)
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.34.0 ([a28a1c4](https://github.com/mini-app-polis/music-history-cog/commit/a28a1c407e496c68e09cb7fed3ffdaf12570fb91))
+* **review:** address the review's findings on [#73](https://github.com/mini-app-polis/music-history-cog/issues/73) ([a872df7](https://github.com/mini-app-polis/music-history-cog/commit/a872df75c993a0d0cf5966d425b31fe76015f04d))
+* **tidal:** match artists spelled a little differently and prefer the featured artist and length the set names ([633fb64](https://github.com/mini-app-polis/music-history-cog/commit/633fb64f1886f379026b2a0602bbf28ebb0d1ce1))
+
 # [1.19.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.18.1...v1.19.0) (2026-12-23)
 
 ### Bug Fixes
