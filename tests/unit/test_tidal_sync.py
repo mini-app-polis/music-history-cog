@@ -114,6 +114,16 @@ def test_a_version_the_set_did_not_name_comes_after_the_song_itself() -> None:
     assert _picked([live], "The Marías", "Hush", 180.0) == "live"
 
 
+@pytest.mark.parametrize("version", ["Commentary", "Extended"])
+def test_a_commentary_or_extended_version_comes_after_the_song_itself(version) -> None:
+    song = _track("song", "Adorn", 193.0, "Miguel")
+    other = _track("other", f"Adorn ({version})", 150.0, "Miguel")
+
+    # Its length is nearer the other version, but the set did not name one.
+    assert _picked([other, song], "Miguel", "Adorn", 150.0) == "song"
+    assert _picked([song, other], "Miguel", f"Adorn ({version})", 150.0) == "other"
+
+
 @pytest.mark.parametrize(
     ("ours", "tidals"),
     [
