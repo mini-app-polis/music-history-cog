@@ -1,3 +1,14 @@
+# [1.17.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.16.1...v1.17.0) (2026-12-23)
+
+### Bug Fixes
+
+* **swingstation:** start a late-night set at its first track when its booking began the evening before ([3444431](https://github.com/mini-app-polis/music-history-cog/commit/34444313b32f631d8b54eb432dd63ff4c7b5c59b))
+* **swingstation:** take a corrected start time for a published set ([652dea8](https://github.com/mini-app-polis/music-history-cog/commit/652dea88c8c603acb22f091b7d83670fd2c10303))
+
+### Features
+
+* **swingstation:** publish late-night sets on their real date and start time ([2eee2c1](https://github.com/mini-app-polis/music-history-cog/commit/2eee2c1ae5fd5b5bc04879af840eac0218b26778))
+
 ## [1.16.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.16.0...v1.16.1) (2026-12-21)
 
 ### Bug Fixes
