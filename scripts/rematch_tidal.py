@@ -6,6 +6,9 @@ title by the wrong artist, and lack songs whose length was a little off. This
 matches each set's songs the way a new set's are matched now, and compares the
 result with what its playlist holds.
 
+A song already there as another copy of the same recording is kept: TIDAL often
+has one song on several releases, and swapping them would change nothing heard.
+
 The dry run writes a table of what would change, one row a song, to
 ``tidal_rematch.csv`` in --out. With --apply each playlist that would change is
 filled again with the songs matched. No radio playlist is touched. A set none
@@ -40,12 +43,16 @@ from music_history_cog.run_lists import RunLists
 from music_history_cog.tidal_sync import (
     DEFAULT_PLAYLIST_DESCRIPTION,
     get_tidal_client,
+    match_rank,
     parse_length,
     pick_track,
 )
 
 #: Answers kept between two writes of the cache.
 SAVE_EVERY = 25
+
+#: Two copies of a song this many seconds apart, or less, are one recording.
+SAME_RECORDING_SECONDS = 3.0
 
 
 class Answers:
@@ -131,6 +138,25 @@ def _called(track: TidalTrack) -> str:
     return f"{', '.join(track.artists)} - {track.title}{version}"
 
 
+def _choose(
+    candidates: list[TidalTrack], song: list[str], now: set[str]
+) -> TidalTrack | None:
+    """The match for a song: the best there is, or the one on the playlist now
+    when it is the same recording."""
+    artist, title, length = song[0], song[1], parse_length(song[2])
+    best = pick_track(candidates, artist, title, length)
+    if best is None or best.id in now:
+        return best
+    wanted = match_rank(best, artist, title, None)
+    for track in candidates:
+        if track.id not in now or match_rank(track, artist, title, None) != wanted:
+            continue
+        a, b = track.duration_seconds, best.duration_seconds
+        if a is None or b is None or abs(a - b) <= SAME_RECORDING_SECONDS:
+            return track
+    return best
+
+
 def plan_set(name: str, playlist_id: str, songs: list, answers: Answers) -> Plan:
     """Match a set's songs, and compare them with its playlist."""
     plan = Plan(name)
@@ -138,11 +164,11 @@ def plan_set(name: str, playlist_id: str, songs: list, answers: Answers) -> Plan
     left = set(now)
     known: dict[str, str] = {}
     matches: list[tuple[str, list[TidalTrack], TidalTrack | None]] = []
-    for artist, title, length in songs:
-        candidates = answers.search(artist, title)
+    for song in songs:
+        candidates = answers.search(song[0], song[1])
         known.update({t.id: _called(t) for t in candidates})
-        track = pick_track(candidates, artist, title, parse_length(length))
-        matches.append((f"{artist} - {title}", candidates, track))
+        track = _choose(candidates, song, left)
+        matches.append((f"{song[0]} - {song[1]}", candidates, track))
     plan.track_ids = list(dict.fromkeys(t.id for _, _, t in matches if t))
     left -= set(plan.track_ids)
     seen = set(now)

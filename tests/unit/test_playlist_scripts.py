@@ -206,6 +206,31 @@ def test_apply_does_what_the_dry_run_said_without_asking_again(
     tidal.td.add_tracks.assert_not_called()
 
 
+def test_another_copy_of_the_same_recording_is_kept(tidal, monkeypatch) -> None:
+    """TIDAL has the song on two releases, and the other is a second nearer."""
+
+    def copy(track_id: str, seconds: float) -> TidalTrack:
+        return TidalTrack(track_id, "Adorn", None, seconds, None, ("Miguel",))
+
+    tidal.read.return_value = [{"artist": "Miguel", "title": "Adorn", "length": "3:13"}]
+    tidal.td.playlist_items.return_value = [TidalPlaylistItem("single", "i")]
+    tidal.td.search_tracks.side_effect = lambda _q: [
+        copy("album", 193.0),
+        copy("single", 194.0),
+    ]
+    _run(rematch, monkeypatch, "--out", str(tidal.out), "--apply")
+    tidal.td.add_tracks.assert_not_called()
+
+    # A different length is a different recording, and the nearer one wins.
+    (tidal.out / "tidal_rematch_cache.json").unlink()
+    tidal.td.search_tracks.side_effect = lambda _q: [
+        copy("album", 193.0),
+        copy("single", 240.0),
+    ]
+    _run(rematch, monkeypatch, "--out", str(tidal.out), "--apply")
+    tidal.td.add_tracks.assert_called_once_with("p", ["album"])
+
+
 def test_a_set_nothing_matches_is_left_alone(tidal, monkeypatch, capsys) -> None:
     tidal.read.return_value = [{"artist": "Nobody", "title": "Lost"}]
     _run(rematch, monkeypatch, "--out", str(tidal.out), "--apply")

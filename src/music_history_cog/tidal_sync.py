@@ -7,15 +7,17 @@ counted on its own and never stops the Spotify sync, nor the reverse.
 
 A song is found on TIDAL by its artist and title: both must match, as
 :func:`mini_app_polis.music.match_level` judges it (a featured artist, ``&``,
-punctuation and a version such as ``- Radio Edit`` aside). Where several do,
-the closest title comes first and then the one nearest the sheet's length: the
-length chooses between matches and never refuses one, since a set can be played
-from a different edit than the one TIDAL has.
+punctuation, an artist's ``The`` and a version such as ``- Radio Edit`` aside).
+Where several do, the closest title comes first, then one that is not a remix,
+live or other version the set did not name, and then the one nearest the sheet's
+length: the length chooses between matches and never refuses one, since a set can
+be played from a different edit than the one TIDAL has.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 
 from mini_app_polis import logger as logger_mod
@@ -122,6 +124,15 @@ def get_tidal_client() -> TidalAPI | None:
 #: The levels at which TIDAL's track is the set's song, best first.
 _MATCHES = (MatchLevel.EXACT, MatchLevel.LIKELY)
 
+#: Words that name a different recording of a song. A set that does not say one
+#: was not playing it, as far as its sheet goes.
+_VERSION = re.compile(
+    r"\b(acoustic|a ?cappella|cover|demo|instrumental|karaoke|live|mashup|nightcore|"
+    r"orchestral|remix|re-?recorded|reverb|sessions?|slowed|sped up|unplugged)\b",
+    re.IGNORECASE,
+)
+_THE = re.compile(r"\bthe\s+", re.IGNORECASE)
+
 
 def parse_length(value: object) -> float | None:
     """Seconds in a sheet length (``M:SS`` or ``H:MM:SS``), or None.
@@ -144,28 +155,48 @@ def parse_length(value: object) -> float | None:
     return seconds if seconds > 0 else None
 
 
+def _versions(title: str) -> set[str]:
+    """The kinds of version a title says it is."""
+    return {found.lower() for found in _VERSION.findall(title)}
+
+
+def match_rank(
+    track: TidalTrack, artist: str, title: str, length: float | None
+) -> tuple[int, bool, float] | None:
+    """How good a match ``track`` is for this song, lowest best, or None when
+    it is another song.
+
+    Its artist and title must both match (:data:`_MATCHES`). The rank is how
+    closely, whether it is a version the set did not name, and how far its
+    duration is from ``length``: a track with no duration is the farthest.
+    """
+    if not track.artists:
+        return None
+    name = f"{track.title} ({track.version})" if track.version else track.title
+    artists = ", ".join(track.artists)
+    level = match_level(
+        (title, _THE.sub("", artist) or artist),
+        (name, _THE.sub("", artists) or artists),
+    )
+    if level not in _MATCHES:
+        return None
+    off = 0.0
+    if length is not None:
+        seconds = track.duration_seconds
+        off = float("inf") if seconds is None else abs(seconds - length)
+    return _MATCHES.index(level), bool(_versions(name) - _versions(title)), off
+
+
 def pick_track(
     candidates: list[TidalTrack], artist: str, title: str, length: float | None
 ) -> TidalTrack | None:
-    """The candidate that is this song, or None when none is.
-
-    Its artist and title must both match (:data:`_MATCHES`): a closer title
-    wins, then the duration nearest ``length``, then TIDAL's own order. A
-    candidate with no duration comes after those with one.
-    """
+    """The candidate that is this song, or None when none is: the one of the
+    best :func:`match_rank`, the first TIDAL gave of several as good."""
     best: TidalTrack | None = None
-    best_rank: tuple[int, float] | None = None
+    best_rank: tuple[int, bool, float] | None = None
     for track in candidates:
-        name = f"{track.title} ({track.version})" if track.version else track.title
-        level = match_level((title, artist), (name, ", ".join(track.artists)))
-        if level not in _MATCHES or not track.artists:
-            continue
-        off = 0.0
-        if length is not None:
-            seconds = track.duration_seconds
-            off = float("inf") if seconds is None else abs(seconds - length)
-        rank = (_MATCHES.index(level), off)
-        if best_rank is None or rank < best_rank:
+        rank = match_rank(track, artist, title, length)
+        if rank is not None and (best_rank is None or rank < best_rank):
             best, best_rank = track, rank
     return best
 

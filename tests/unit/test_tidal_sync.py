@@ -94,6 +94,26 @@ def test_a_featured_artist_is_written_many_ways(artist, title) -> None:
     assert _picked([song], artist, title, 263.0) == "song"
 
 
+def test_the_in_an_artists_name_does_not_matter() -> None:
+    song = _track("song", "Macho Man", 200.0, "Village People")
+    assert _picked([song], "The Village People", "Macho Man") == "song"
+    band = _track("band", "This Is the Day", 200.0, "The The")
+    assert _picked([band], "The The", "This Is the Day") == "band"
+
+
+def test_a_version_the_set_did_not_name_comes_after_the_song_itself() -> None:
+    song = _track("song", "Hush", 180.0, "The Marías")
+    remix = _track("remix", "Hush (Still Woozy Remix)", 150.0, "The Marías")
+    live = _track("live", "Hush (Live)", 151.0, "The Marías")
+
+    # Its length is nearer a remix, but the DJ's edit is of the song.
+    assert _picked([remix, live, song], "The Marías", "Hush (93 Edit)", 150.0) == "song"
+    assert _picked([song, live, remix], "The Marías", "Hush (A Remix)", 180.0) == "song"
+    assert _picked([remix, live], "The Marías", "Hush (Live)", 150.0) == "live"
+    # The only one there is still counts.
+    assert _picked([live], "The Marías", "Hush", 180.0) == "live"
+
+
 def test_a_track_with_no_artist_is_no_match() -> None:
     nameless = TidalTrack(
         id="t", title="Adorn", version=None, duration_seconds=193.0, isrc=None
