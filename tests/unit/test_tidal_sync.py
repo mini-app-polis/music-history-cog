@@ -231,9 +231,11 @@ def test_a_search_failure_is_an_outcome_not_a_raise() -> None:
 
 def test_the_snapshot_is_skipped_without_an_api_url(monkeypatch) -> None:
     monkeypatch.setattr(ts, "api_base_url", lambda: "")
+    td = MagicMock()
     service = FakeService()
-    assert ts.push_tidal_playlists_to_api(MagicMock(), Playlists(service)) is None
+    assert ts.push_tidal_playlists_to_api(td, Playlists(service)) is None
     assert service.listings == 0
+    assert td.mock_calls == []
 
 
 def test_the_snapshot_carries_the_owner_and_each_playlist(monkeypatch) -> None:
