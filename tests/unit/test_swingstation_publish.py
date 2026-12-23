@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -187,6 +188,26 @@ def test_without_play_times_a_late_night_set_starts_at_its_noted_hours(
     note, start
 ) -> None:
     assert _start([_late_night(note)]) == start
+
+
+def _booking_start(caplog, booking: CalendarEvent) -> dt.time | None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [booking]
+    caplog.set_level(logging.INFO)
+    return sp_mod.calendar_start(calendar, DAY, [], places=_in_new_york())
+
+
+def test_a_booking_on_another_date_is_logged_as_skipped(caplog) -> None:
+    assert _booking_start(caplog, _late_night(owner=DAY - dt.timedelta(days=1))) is None
+    assert "skipped" in caplog.text
+    assert "Deejaying" in caplog.text
+    assert str(DAY) in caplog.text
+    assert str(DAY - dt.timedelta(days=1)) in caplog.text
+
+
+def test_a_matching_booking_is_not_logged_as_skipped(caplog) -> None:
+    assert _booking_start(caplog, _late_night("3am-6am")) == dt.time(3)
+    assert "skipped" not in caplog.text
 
 
 def test_an_evening_booking_ignores_a_description_that_looks_like_hours() -> None:

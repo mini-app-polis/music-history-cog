@@ -106,10 +106,17 @@ def test_skip_leaves_this_runs_sets_alone(monkeypatch) -> None:
 
 
 def test_today_is_the_sets_timezone(monkeypatch) -> None:
+    # 2026-12-23 12:00 UTC: already the 24th at UTC+14, still the 22nd at UTC-11.
+    class Noon(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime(2026, 12, 23, 12, tzinfo=dt.UTC).astimezone(tz)
+
+    monkeypatch.setattr(repair.dt, "datetime", Noon)
     monkeypatch.setattr(config, "TIMEZONE", "Pacific/Kiritimati")  # UTC+14
-    kiritimati = repair.today()
+    assert repair.today() == dt.date(2026, 12, 24)
     monkeypatch.setattr(config, "TIMEZONE", "Pacific/Pago_Pago")  # UTC-11
-    assert (kiritimati - repair.today()).days == 1
+    assert repair.today() == dt.date(2026, 12, 23)
 
 
 def _tidal_sheets(monkeypatch, *days: int) -> list:
