@@ -23,8 +23,10 @@ What is stubbed, and where:
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Callable, Iterator
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import respx
@@ -61,6 +63,9 @@ def google(monkeypatch: pytest.MonkeyPatch) -> FakeGoogle:
     monkeypatch.setattr(config, "DJ_SETS_FOLDER_ID", DJ_SETS_FOLDER)
     monkeypatch.setattr(config, "VDJ_HISTORY_FOLDER_ID", VDJ_HISTORY_FOLDER)
     monkeypatch.setattr(config, "TIMEZONE", "America/Chicago")
+    # No test runs the daily re-match by the clock; the ones that want it ask.
+    now = dt.datetime.now(ZoneInfo(config.TIMEZONE))
+    monkeypatch.setattr(config, "REMATCH_HOUR", (now.hour + 12) % 24)
     # The .m3u parser reads the shared library's config, not this cog's.
     import mini_app_polis.config as shared_config
 
