@@ -1,3 +1,9 @@
+# [1.20.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.19.1...v1.20.0) (2026-12-23)
+
+### Features
+
+* **tidal:** use the owner's chosen track for songs the names cannot match ([018ff01](https://github.com/mini-app-polis/music-history-cog/commit/018ff019f52bbc30a51c48e361dae6c6ee93f13d))
+
 ## [1.19.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.19.0...v1.19.1) (2026-12-23)
 
 ### Bug Fixes
