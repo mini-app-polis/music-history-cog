@@ -167,32 +167,43 @@ def calendar_start(
     files have none) takes the start of the day's first DJ booking
     (:func:`dj_bookings`). The time zone is the venue's, from its address
     (:func:`_day_zone`), else :data:`~music_history_cog.config.TIMEZONE`.
+
+    An event that began the evening before (a late-night slot booked from
+    11:59 PM) has no start on the set's date: a set with play times starts at
+    its first track, and one without looks to the day's next booking.
     """
     if calendar is None:
         return None
     zone = ZoneInfo(config.TIMEZONE)
     day_start = dt.datetime.combine(set_date, dt.time(0), zone)
     events = calendar.list_events(day_start, day_start + dt.timedelta(days=1))
-    chosen: Any | None = None
     if not times:
-        bookings = dj_bookings(events)
-        chosen = bookings[0] if bookings else None
-    else:
-        first = dt.datetime.combine(set_date, min(times), zone)
-        last = dt.datetime.combine(set_date, max(times), zone)
-        if last <= first:
-            last = first + dt.timedelta(minutes=1)
-        best = 0.0
-        for event in events:
-            if event.all_day:
-                continue
-            overlap = (min(event.end, last) - max(event.start, first)).total_seconds()
-            if overlap > best:
-                best, chosen = overlap, event
+        for booking in dj_bookings(events):
+            local = _day_zone(events, booking, places, cache) or zone
+            starts = booking.start.astimezone(local)
+            if starts.date() == set_date:
+                return starts.time().replace(second=0, microsecond=0)
+        return None
+    first = dt.datetime.combine(set_date, min(times), zone)
+    last = dt.datetime.combine(set_date, max(times), zone)
+    if last <= first:
+        last = first + dt.timedelta(minutes=1)
+    chosen: Any | None = None
+    best = 0.0
+    for event in events:
+        if event.all_day:
+            continue
+        overlap = (min(event.end, last) - max(event.start, first)).total_seconds()
+        if overlap > best:
+            best, chosen = overlap, event
     if chosen is None:
         return None
     local = _day_zone(events, chosen, places, cache) or zone
-    return chosen.start.astimezone(local).time().replace(second=0, microsecond=0)
+    starts = chosen.start.astimezone(local)
+    if starts.date() < set_date:
+        # Play times are the DJ laptop's, kept in TIMEZONE.
+        starts = dt.datetime.combine(set_date, times[0], zone).astimezone(local)
+    return starts.time().replace(second=0, microsecond=0)
 
 
 def start_time(
@@ -739,8 +750,11 @@ class SetBackfill:
     where it was played, or both."""
 
     name: str
-    #: The calendar's start, when the set was published at the default.
+    #: The calendar's start, when the set was published at the default, or
+    #: was named to be worked out again and it differs.
     start: dt.time | None = None
+    #: The start the set has now.
+    was: dt.time | None = None
     #: The place fields (:func:`set_place`), when none were recorded.
     place: dict[str, str | None] | None = None
     #: Recorded (and republished, for a new start), not a dry run.
@@ -756,10 +770,12 @@ def backfill_published_sets(
     calendar: Any,
     places: Any | None = None,
     aliases: VenueAliases | None = None,
+    restart: Collection[str] = (),
     apply: bool = False,
 ) -> list[SetBackfill]:
     """Published sets that went out at :data:`DEFAULT_START`, or with no
-    place recorded, with what the calendar gives them now.
+    place recorded, with what the calendar gives them now. ``restart`` names
+    sets whose start is wrong: it is worked out again although they have one.
 
     With ``apply``, a new start is republished with ``replace`` (after a dry
     run), which keeps the SwingStation set, its likes and plays, and does not
@@ -783,11 +799,13 @@ def backfill_published_sets(
             or not api_set.spotify_playlist_id
         ):
             continue
-        needs_start = api_set.start_time in (None, DEFAULT_START)
+        needs_start = (
+            api_set.start_time in (None, DEFAULT_START) or sheet.name in restart
+        )
         needs_place = api_set.city is None
         if not (needs_start or needs_place):
             continue
-        fix = SetBackfill(sheet.name)
+        fix = SetBackfill(sheet.name, was=api_set.start_time)
         try:
             tracks = read_tracks_from_sheet(g, sheet.sheet_id)
             if needs_start:
@@ -799,7 +817,8 @@ def backfill_published_sets(
                     places=places,
                     cache=looked_up,
                 )
-                fix.start = starts if starts != DEFAULT_START else None
+                if starts not in (DEFAULT_START, api_set.start_time):
+                    fix.start = starts
             if needs_place:
                 fix.place = set_place(
                     calendar,

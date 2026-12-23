@@ -147,7 +147,10 @@ play times, the start of the day's first DJ booking), in the venue's time
 zone (found from the event's address with the Places API: the booking's
 location, else the day's all-day event's; Central when none can be looked
 up), else its first
-track's play time, else 17:00.
+track's play time, else 17:00. An event that began the evening before (a
+late-night slot booked from 11:59 PM) gives no start: a set with play times
+starts at its first track, in the venue's time zone, and one without takes
+the day's next booking.
 
 Where the set was played is recorded in the API with its start time: the
 calendar event's location, the venue's city, region, country and time zone
@@ -158,7 +161,8 @@ location that can be placed is published without one.
 `scripts/backfill_set_details.py` fills in sets published before either was
 recorded: those still at 17:00 get the calendar's start (republished with
 `replace`, which does not count against the daily upload limit) and those
-with no place get theirs. It lists what it found; `--apply` records it.
+with no place get theirs. `--restart "<set name>"` works out a wrong start
+again. It lists what it found; `--apply` records it.
 
 ---
 

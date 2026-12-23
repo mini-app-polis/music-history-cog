@@ -117,6 +117,39 @@ def test_without_play_times_several_bookings_start_at_the_first() -> None:
     assert sp_mod.start_time(None, calendar, DAY, _tracks("")) == dt.time(11, 0)
 
 
+def _late_night() -> CalendarEvent:
+    """A 3 AM slot in New York, booked from 11:59 PM the evening before."""
+    eastern = sp_mod.ZoneInfo("America/New_York")
+    return _located(
+        dt.datetime.combine(DAY - dt.timedelta(days=1), dt.time(23, 59), eastern),
+        dt.datetime.combine(DAY, dt.time(6), eastern),
+        "31 Hampshire St, Mansfield, MA 02048, USA",
+    )
+
+
+def test_a_booking_from_the_evening_before_starts_at_the_first_track() -> None:
+    calendar, places = MagicMock(), MagicMock()
+    calendar.list_events.return_value = [_late_night()]
+    places.address.return_value = SimpleNamespace(
+        city="Mansfield", region="MA", country="US", time_zone="America/New_York"
+    )
+    tracks = _tracks("02:05:00", "03:14:00")
+    # Tracks are timed in Central: 2:05 there is 3:05 at the venue.
+    got = sp_mod.start_time(None, calendar, DAY, tracks, places=places)
+    assert got == dt.time(3, 5)
+
+
+def test_without_play_times_a_booking_from_the_evening_before_is_not_the_days() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_late_night()]
+    assert sp_mod.start_time(None, calendar, DAY, _tracks("")) == dt.time(17, 0)
+    calendar.list_events.return_value = [
+        _late_night(),
+        _located(_at(20), _at(23), None),
+    ]
+    assert sp_mod.start_time(None, calendar, DAY, _tracks("")) == dt.time(20, 0)
+
+
 def test_without_play_times_and_no_booking_the_start_is_17() -> None:
     calendar = MagicMock()
     teaching = CalendarEvent(
@@ -914,6 +947,24 @@ def test_a_set_the_calendar_gives_nothing_new_is_left_alone(
     ]
     _, payload = published.api.record_set_publishing.call_args.args
     assert payload.model_dump(exclude_unset=True) == {"start_time": dt.time(21, 0)}
+
+
+def test_a_named_sets_wrong_start_is_worked_out_again(published) -> None:
+    complete = published.sheets[2]
+
+    fixes = sp_mod.backfill_published_sets(
+        MagicMock(),
+        ss=published.ss,
+        calendar=published.calendar,
+        restart=[complete.name],
+        apply=True,
+    )
+
+    [fix] = [f for f in fixes if f.name == complete.name]
+    assert (fix.was, fix.start, fix.place) == (dt.time(19, 30), dt.time(20), None)
+    assert fix.applied
+    social = published.ss.publish_social.call_args.args[0]
+    assert social.start_time == dt.time(20)
 
 
 def test_one_failure_does_not_stop_the_rest(published) -> None:
