@@ -84,7 +84,9 @@ optional `request`.
 | **ingest_to_api.py** | Builds the `POST /v1/ingest` payload from a set sheet. |
 | **repair.py** | The repair pass: recent sets missing from the API or Spotify are repaired, a few per sweep. |
 | **spotify_sync.py** | Set and radio playlists, and the playlist snapshot sent to the API. |
-| **tidal_sync.py** | The same for TIDAL, with matching by title and length. |
+| **tidal_sync.py** | The same for TIDAL, with matching by artist and title. |
+| **playlists.py** | A service's playlists: listed once a run, and filled so that a playlist says when it is unfinished. |
+| **run_lists.py** | The lists a run works from: set sheets, API sets and playlists, each read once. |
 | **rematch.py** | The daily re-match: recent sets searched on Spotify again; playlists that gain tracks are refilled and republished to SwingStation. |
 | **swingstation_publish.py** | Publishes sets to SwingStation from their Spotify playlists, newest first, and backfills the history. |
 | **ingest_live_history.py** | Production live-play ingest from the latest `.m3u`. |

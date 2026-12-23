@@ -1,9 +1,11 @@
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
+from fakes import FakeService
 
 from music_history_cog import spotify_sync as ss
+from music_history_cog.playlists import Playlist, Playlists
 
 
 def test_normalize_playlist_item_full() -> None:
@@ -110,6 +112,11 @@ def test_fetch_all_playlists_lets_a_rate_limit_through() -> None:
         ss.fetch_all_playlists(sp)
 
 
+def _playlists(raw: list[dict]) -> Playlists:
+    """The run's playlists, as Spotify gave them."""
+    return Playlists(FakeService(*(Playlist(p["id"], p["name"], raw=p) for p in raw)))
+
+
 def test_push_playlists_to_api_skips_when_kaiano_base_url_missing(
     monkeypatch, caplog
 ) -> None:
@@ -117,7 +124,7 @@ def test_push_playlists_to_api_skips_when_kaiano_base_url_missing(
 
     monkeypatch.delenv("KAIANO_API_BASE_URL", raising=False)
     caplog.set_level(logging.WARNING)
-    assert ss.push_playlists_to_api(object()) is None
+    assert ss.push_playlists_to_api(_playlists([])) is None
     assert "KAIANO_API_BASE_URL" in caplog.text
 
 
@@ -146,10 +153,9 @@ def test_push_playlists_to_api_posts_expected_payload(
     mock_cls.from_env = MagicMock(return_value=mock_client)
 
     with (
-        patch.object(ss, "fetch_all_playlists", return_value=raw),
         patch("music_history_cog.spotify_sync.api_client", mock_cls),
     ):
-        out = ss.push_playlists_to_api(object())
+        out = ss.push_playlists_to_api(_playlists(raw))
 
     assert out == (1, 2)
     mock_client.post.assert_called_once()
@@ -196,10 +202,9 @@ def test_push_playlists_to_api_defaults_public_collaborative_tracks_total(
     mock_cls.from_env = MagicMock(return_value=mock_client)
 
     with (
-        patch.object(ss, "fetch_all_playlists", return_value=raw),
         patch("music_history_cog.spotify_sync.api_client", mock_cls),
     ):
-        out = ss.push_playlists_to_api(object())
+        out = ss.push_playlists_to_api(_playlists(raw))
 
     assert out == (0, 1)
     pl = mock_client.post.call_args[0][1]["playlists"][0]
@@ -226,11 +231,10 @@ def test_push_playlists_to_api_raises_on_kaiano_api_error(
 
     caplog.set_level(logging.ERROR)
     with (
-        patch.object(ss, "fetch_all_playlists", return_value=[]),
         patch("music_history_cog.spotify_sync.api_client", mock_cls),
         pytest.raises(ss.KaianoApiError),
     ):
-        ss.push_playlists_to_api(object())
+        ss.push_playlists_to_api(_playlists([]))
 
     assert "Spotify playlist push to API failed" in caplog.text
 
@@ -248,11 +252,10 @@ def test_push_playlists_to_api_raises_when_upserted_count_missing(
 
     caplog.set_level(logging.ERROR)
     with (
-        patch.object(ss, "fetch_all_playlists", return_value=[]),
         patch("music_history_cog.spotify_sync.api_client", mock_cls),
         pytest.raises(ValueError, match="upserted"),
     ):
-        ss.push_playlists_to_api(object())
+        ss.push_playlists_to_api(_playlists([]))
 
     assert "Spotify playlist push to API failed" in caplog.text
 
@@ -302,73 +305,69 @@ def test_update_spotify_radio_playlist_returns_failure_on_exception() -> None:
     assert outcome.detail == "RuntimeError: api down"
 
 
-def test_create_spotify_playlist_for_file_updates_existing() -> None:
+def test_a_sets_playlist_says_whether_it_is_new() -> None:
+    service = FakeService(Playlist("old", "2024-01-01 Social", "Set history"))
+    playlists = Playlists(service)
+
+    refilled = ss.create_spotify_playlist_for_file(
+        playlists, "2024-01-01 Social", ["u1"]
+    )
+    created = ss.create_spotify_playlist_for_file(
+        playlists, "2024-01-02 Social", ["a", "a", "b"]
+    )
+
+    assert refilled == ss.SyncOutcome(True, created=False, filled=True)
+    assert created == ss.SyncOutcome(True, created=True, filled=True)
+    assert service.tracks[service.named("2024-01-02 Social").id] == ["a", "b"]
+    assert {p.description for p in service.playlists.values()} == {
+        ss.DEFAULT_PLAYLIST_DESCRIPTION
+    }
+
+
+def test_no_songs_makes_no_playlist_and_lists_nothing() -> None:
+    service = FakeService()
+    outcome = ss.create_spotify_playlist_for_file(Playlists(service), "2024-01-01", [])
+    assert outcome == ss.SyncOutcome.success()
+    assert not outcome.filled
+    assert (service.steps, service.listings) == ([], 0)
+
+
+def test_a_failed_fill_is_an_outcome_not_a_raise() -> None:
+    service = FakeService(Playlist("old", "2024-01-01"))
+    service.fail("add", RuntimeError("add failed"))
+    outcome = ss.create_spotify_playlist_for_file(
+        Playlists(service), "2024-01-01", ["u1"]
+    )
+    assert (outcome.ok, outcome.filled) == (False, False)
+    assert outcome.detail == "RuntimeError: add failed"
+
+
+def test_spotify_as_a_playlist_service() -> None:
+    raw = {"id": "p", "name": "Mix", "description": "d", "tracks": {"total": 4}}
     sp = MagicMock()
-    sp.find_playlist_by_name.return_value = {"id": "existing"}
-    outcome = ss.create_spotify_playlist_for_file(sp, "2024-01-01", ["u1"])
-    assert outcome.ok is True
-    assert outcome.created is False
-    sp.find_playlist_by_name.assert_called_once_with("2024-01-01")
-    sp.clear_playlist.assert_called_once_with("existing")
-    sp.add_tracks_to_specific_playlist.assert_called_once_with("existing", ["u1"])
-    sp.create_playlist.assert_not_called()
+    sp.list_playlists.return_value = [raw, None, {"id": "q", "tracks": None}]
+    sp.get_playlist.return_value = raw
+    service = ss.SpotifyPlaylists(sp)
+
+    mix = Playlist("p", "Mix", "d", 4, raw)
+    assert service.listing()[0] == mix and service.read("p") == mix
+    assert [p.id for p in service.listing()] == ["p", "q"]
+    sp.create_playlist.return_value = "new"
+    assert service.create("Set", "d") == "new"
+    service.clear("p")
+    service.add("p", ["u"])
+    service.describe("p", "d2")
+    sp.clear_playlist.assert_called_once_with("p")
+    sp.add_tracks_to_specific_playlist.assert_called_once_with("p", ["u"])
+    sp.update_playlist_description.assert_called_once_with("p", "d2")
 
 
-def test_create_spotify_playlist_for_file_clears_existing_before_add() -> None:
-    sp = MagicMock()
-    sp.find_playlist_by_name.return_value = {"id": "existing"}
-    ss.create_spotify_playlist_for_file(sp, "2024-03-15 MADjam", ["u1", "u2"])
-    assert sp.method_calls == [
-        call.find_playlist_by_name("2024-03-15 MADjam"),
-        call.clear_playlist("existing"),
-        call.add_tracks_to_specific_playlist("existing", ["u1", "u2"]),
-    ]
-
-
-def test_create_spotify_playlist_for_file_skips_clear_when_creating_new() -> None:
-    sp = MagicMock()
-    sp.find_playlist_by_name.return_value = None
-    sp.create_playlist.return_value = "newpl"
-    ss.create_spotify_playlist_for_file(sp, "My Set", ["u1"])
-    sp.clear_playlist.assert_not_called()
-
-
-def test_create_spotify_playlist_for_file_creates_new_dedupes() -> None:
-    sp = MagicMock()
-    sp.find_playlist_by_name.return_value = None
-    sp.create_playlist.return_value = "newpl"
-    outcome = ss.create_spotify_playlist_for_file(sp, "2024-01-01", ["a", "a", "b"])
-    assert outcome.ok is True
-    assert outcome.created is True
-    sp.create_playlist.assert_called_once()
-    assert sp.create_playlist.call_args[0][0] == "2024-01-01"
-    sp.add_tracks_to_specific_playlist.assert_called_once_with("newpl", ["a", "b"])
-
-
-def test_create_spotify_playlist_for_file_succeeds_on_empty_uris() -> None:
-    sp = MagicMock()
-    assert ss.create_spotify_playlist_for_file(sp, "2024-01-01", []).ok is True
-    sp.find_playlist_by_name.assert_not_called()
-
-
-def test_create_spotify_playlist_for_file_fails_when_create_returns_no_id() -> None:
+def test_a_playlist_spotify_did_not_make_is_a_failure() -> None:
     """An unlogged None here looked exactly like a set with no tracks."""
     sp = MagicMock()
-    sp.find_playlist_by_name.return_value = None
     sp.create_playlist.return_value = None
-    outcome = ss.create_spotify_playlist_for_file(sp, "2024-01-01", ["u1"])
-    assert outcome.ok is False
-
-
-def test_create_spotify_playlist_for_file_returns_failure_on_exception() -> None:
-    """It returns an outcome on failure, as its sibling does, rather than raising."""
-    sp = MagicMock()
-    sp.find_playlist_by_name.return_value = {"id": "existing"}
-    sp.clear_playlist.return_value = None
-    sp.add_tracks_to_specific_playlist.side_effect = RuntimeError("add failed")
-    outcome = ss.create_spotify_playlist_for_file(sp, "2024-01-01", ["u1"])
-    assert outcome.ok is False
-    assert outcome.detail == "RuntimeError: add failed"
+    with pytest.raises(RuntimeError, match="no playlist id"):
+        ss.SpotifyPlaylists(sp).create("2024-01-01", "d")
 
 
 def test_get_spotify_client_returns_instance_when_credentials_set(monkeypatch) -> None:
@@ -428,7 +427,10 @@ def test_get_spotify_client_returns_none_when_from_env_raises(monkeypatch) -> No
 
 
 def _created() -> ss.SyncOutcome:
-    return ss.SyncOutcome(True, created=True)
+    return ss.SyncOutcome(True, created=True, filled=True)
+
+
+PLAYLISTS = MagicMock(spec=Playlists)
 
 
 def test_a_new_set_playlist_feeds_the_radio(monkeypatch) -> None:
@@ -448,12 +450,14 @@ def test_a_new_set_playlist_feeds_the_radio(monkeypatch) -> None:
             ss, "create_spotify_playlist_for_file", return_value=_created()
         ) as m_create,
     ):
-        outcome = ss.sync_set_to_spotify(sp, "2024-01-01", tracks)
+        outcome = ss.sync_set_to_spotify(sp, "2024-01-01", tracks, playlists=PLAYLISTS)
     assert outcome.ok is True
     assert outcome.created is True
     assert sp.search_track.call_count == 3
-    m_create.assert_called_once_with(sp, "2024-01-01", ["uri1", "uri2"])
+    m_create.assert_called_once_with(PLAYLISTS, "2024-01-01", ["uri1", "uri2"])
     m_radio.assert_called_once_with(sp, "radio", ["uri1", "uri2"])
+    # The snapshot later in the run has the radio as it is now.
+    PLAYLISTS.refresh.assert_called_with("radio")
 
 
 def test_a_refilled_set_playlist_leaves_the_radio_alone(monkeypatch) -> None:
@@ -470,7 +474,7 @@ def test_a_refilled_set_playlist_leaves_the_radio_alone(monkeypatch) -> None:
         ),
     ):
         outcome = ss.sync_set_to_spotify(
-            sp, "2024-01-01", [{"artist": "A", "title": "T"}]
+            sp, "2024-01-01", [{"artist": "A", "title": "T"}], playlists=PLAYLISTS
         )
     assert outcome.ok is True
     m_radio.assert_not_called()
@@ -493,17 +497,19 @@ def test_sync_set_to_spotify_skips_tracks_missing_artist_or_title(monkeypatch) -
             ss, "create_spotify_playlist_for_file", return_value=_created()
         ) as m_create,
     ):
-        outcome = ss.sync_set_to_spotify(sp, "2024-01-01", tracks)
+        outcome = ss.sync_set_to_spotify(sp, "2024-01-01", tracks, playlists=PLAYLISTS)
     assert outcome.ok is True
     sp.search_track.assert_called_once_with("A", "T")
-    m_create.assert_called_once_with(sp, "2024-01-01", ["u1"])
+    m_create.assert_called_once_with(PLAYLISTS, "2024-01-01", ["u1"])
 
 
 def test_no_spotify_matches_creates_nothing_and_touches_no_radio(monkeypatch) -> None:
     monkeypatch.setenv("SPOTIFY_RADIO_PLAYLIST_ID", "radio")
     sp = MagicMock()
     sp.search_track.return_value = None
-    outcome = ss.sync_set_to_spotify(sp, "2024-01-01", [{"artist": "A", "title": "T"}])
+    outcome = ss.sync_set_to_spotify(
+        sp, "2024-01-01", [{"artist": "A", "title": "T"}], playlists=PLAYLISTS
+    )
     assert outcome.ok is True
     assert outcome.created is False
     sp.create_playlist.assert_not_called()
@@ -515,7 +521,7 @@ def test_sync_set_to_spotify_returns_failure_when_internal_error(monkeypatch) ->
     sp = MagicMock()
     sp.search_track.side_effect = RuntimeError("api down")
     tracks = [{"artist": "A", "title": "T"}]
-    outcome = ss.sync_set_to_spotify(sp, "2024-01-01", tracks)
+    outcome = ss.sync_set_to_spotify(sp, "2024-01-01", tracks, playlists=PLAYLISTS)
     assert outcome.ok is False
     assert outcome.detail == "RuntimeError: api down"
 
@@ -534,7 +540,7 @@ def test_a_radio_failure_after_creation_is_reported_as_created(monkeypatch) -> N
         patch.object(ss, "create_spotify_playlist_for_file", return_value=_created()),
     ):
         outcome = ss.sync_set_to_spotify(
-            sp, "2024-01-01", [{"artist": "A", "title": "T"}]
+            sp, "2024-01-01", [{"artist": "A", "title": "T"}], playlists=PLAYLISTS
         )
     assert outcome.ok is False
     assert outcome.created is True
@@ -554,7 +560,7 @@ def test_a_failed_set_playlist_does_not_touch_the_radio(monkeypatch) -> None:
         ),
     ):
         outcome = ss.sync_set_to_spotify(
-            sp, "2024-01-01", [{"artist": "A", "title": "T"}]
+            sp, "2024-01-01", [{"artist": "A", "title": "T"}], playlists=PLAYLISTS
         )
     assert outcome.ok is False
     assert outcome.detail == "boom"
@@ -572,7 +578,9 @@ def test_sync_reads_the_radio_playlist_id_at_call_time(monkeypatch) -> None:
         ) as m_radio,
         patch.object(ss, "create_spotify_playlist_for_file", return_value=_created()),
     ):
-        ss.sync_set_to_spotify(sp, "2024-01-01", [{"artist": "A", "title": "T"}])
+        ss.sync_set_to_spotify(
+            sp, "2024-01-01", [{"artist": "A", "title": "T"}], playlists=PLAYLISTS
+        )
     m_radio.assert_called_once_with(sp, "set-later", ["u1"])
 
 

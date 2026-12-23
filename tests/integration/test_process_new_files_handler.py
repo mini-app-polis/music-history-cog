@@ -464,7 +464,7 @@ def test_spotify_gets_a_set_playlist_the_radio_tracks_and_a_snapshot(
     result = handler(_event())
 
     assert result == {"batchItemFailures": []}
-    set_playlist = spotify.find_playlist_by_name(SET_NAME)
+    set_playlist = spotify.named(SET_NAME)
     assert set_playlist is not None and set_playlist["uris"] == ["spotify:track:1"]
     assert spotify.playlists["pl-radio"]["uris"] == ["spotify:track:1"]
     assert spotify.trimmed == ["pl-radio"]
@@ -495,28 +495,28 @@ def test_a_rejected_playlist_snapshot_warns_without_failing_the_run(
 # ── TIDAL ────────────────────────────────────────────────────────────────
 
 
-def _tidal_track(track_id: str, title: str, seconds: float | None) -> TidalTrack:
-    return TidalTrack(
-        id=track_id, title=title, version=None, duration_seconds=seconds, isrc=None
-    )
+def _tidal_track(
+    track_id: str, title: str, seconds: float | None, artist: str = "Bruno Mars"
+) -> TidalTrack:
+    return TidalTrack(track_id, title, None, seconds, None, (artist,))
 
 
 def test_tidal_gets_a_set_playlist_the_radio_tracks_and_a_snapshot(
     google: FakeGoogle, api: FakeApi, tidal: FakeTidal, handler
 ) -> None:
-    # The sheet says 4:02: the 5:30 extended mix is passed over for the
-    # match within three seconds. Adorn has no match within its length.
+    # The sheet says 4:02: the 5:30 mix is passed over for the closer one.
+    # Adorn is there only by someone else.
     tidal.catalog["Bruno Mars Leave The Door Open"] = [
         _tidal_track("ext", "Leave The Door Open (Extended)", 330.0),
         _tidal_track("t1", "Leave The Door Open", 243.0),
     ]
-    tidal.catalog["Miguel Adorn"] = [_tidal_track("long", "Adorn", 300.0)]
+    tidal.catalog["Miguel Adorn"] = [_tidal_track("cover", "Adorn", 193.0)]
     google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
 
     result = handler(_event())
 
     assert result == {"batchItemFailures": []}
-    set_playlist = tidal.find_playlist_by_name(SET_NAME)
+    set_playlist = tidal.named(SET_NAME)
     assert set_playlist is not None
     assert tidal.playlists[set_playlist.id]["tracks"] == ["t1"]
     assert tidal.playlists["td-radio"]["tracks"] == ["t1"]
@@ -543,7 +543,7 @@ def test_a_tidal_failure_leaves_spotify_alone(
 
     handler(_event())
 
-    set_playlist = spotify.find_playlist_by_name(SET_NAME)
+    set_playlist = spotify.named(SET_NAME)
     assert set_playlist is not None and set_playlist["uris"] == ["spotify:track:1"]
     assert len(api.bodies("/v1/spotify/playlists")) == 1
     assert api.severities() == ["WARN"]
@@ -558,7 +558,7 @@ def test_an_expired_tidal_token_is_reported_once_with_the_sign_in_link(
     tidal.catalog["Bruno Mars Leave The Door Open"] = [
         _tidal_track("t1", "Leave The Door Open", 242.0)
     ]
-    tidal.fail("find_playlist_by_name", TidalTokenExpired("refused"))
+    tidal.fail("owned_playlists", TidalTokenExpired("refused"))
     google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
 
     handler(_event())
@@ -599,7 +599,7 @@ def test_a_new_set_is_published_to_swingstation_and_recorded(
     [dry_run] = swingstation.dry_runs
     [upload] = swingstation.uploads
     assert upload == dry_run
-    playlist = spotify.find_playlist_by_name(SET_NAME)
+    playlist = spotify.named(SET_NAME)
     assert playlist is not None
     assert upload.spotify_url == f"https://open.spotify.com/playlist/{playlist['id']}"
     assert (upload.event_id, upload.date.isoformat()) == ("ev-madjam", "2025-10-04")

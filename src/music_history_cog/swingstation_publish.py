@@ -11,7 +11,8 @@ For each set:
 
 - **Playlist.** SwingStation reads only a public Spotify playlist. The set's
   is found by name, or rebuilt from its sheet when it is missing (an old
-  set's rebuilt playlist does not feed the radio). Its description is set to
+  set's rebuilt playlist does not feed the radio). One that says it is
+  unfinished is not published: the set waits for the repair pass. Its description is set to
   the current one, which still links the old site on early playlists.
 - **Event.** The set's venue is the event: SwingStation's event of that name
   when it has one, else a new event from
@@ -51,13 +52,12 @@ import datetime as dt
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from mini_app_polis import logger as logger_mod
 from mini_app_polis.api import KaianoApiError
 from mini_app_polis.api.contract import (
-    SetListItem,
     SetPublishing,
     SwingStationStatsIngest,
     SwingStationTotals,
@@ -78,16 +78,17 @@ from music_history_cog._shared_deadline import shared_deadline_passed
 
 from .api_client import api_client
 from .ingest_to_api import read_tracks_from_sheet
-from .repair import SetSheet, recent_set_sheets
+from .playlists import Playlists, UnfinishedPlaylist
+from .repair import SetSheet
 from .spotify_sync import DEFAULT_PLAYLIST_DESCRIPTION, sync_set_to_spotify
+
+if TYPE_CHECKING:
+    from .run_lists import RunLists
 
 log = logger_mod.get_logger()
 
 #: When a set has no other start time.
 DEFAULT_START = dt.time(17, 0)
-
-#: Largest page GET /v1/sets serves.
-_SETS_PAGE = 200
 
 
 def spotify_url(playlist_id: str) -> str:
@@ -616,36 +617,30 @@ def _place_or_none(
 # ── The pass ──────────────────────────────────────────────────────────────
 
 
-def _held_sets() -> dict[str, SetListItem]:
-    """Every set the API holds, by source_file."""
-    client = api_client()
-    held: dict[str, SetListItem] = {}
-    offset = 0
-    while True:
-        page = client.list_sets(limit=_SETS_PAGE, offset=offset)
-        held.update({s.source_file: s for s in page if s.source_file})
-        if len(page) < _SETS_PAGE:
-            return held
-        offset += _SETS_PAGE
-
-
-def _playlist(sp: Any, sheet: SetSheet, tracks: list[dict]) -> str | None:
+def _playlist(
+    sp: Any, playlists: Playlists, sheet: SetSheet, tracks: list[dict]
+) -> str | None:
     """The set's Spotify playlist id, rebuilt from the sheet when missing,
-    with its description brought up to date."""
-    existing = sp.find_playlist_by_name(sheet.name)
+    with its description brought up to date. Raises
+    :class:`UnfinishedPlaylist` for one that does not hold all its songs."""
+    existing = playlists.named(sheet.name)
     if existing is None:
-        sync_set_to_spotify(sp, sheet.name, tracks, feed_radio=False)
-        existing = sp.find_playlist_by_name(sheet.name)
+        sync_set_to_spotify(
+            sp, sheet.name, tracks, playlists=playlists, feed_radio=False
+        )
+        existing = playlists.named(sheet.name)
         if existing is None:
             return None
-    playlist_id = str(existing["id"])
-    if (existing.get("data") or {}).get("description") != DEFAULT_PLAYLIST_DESCRIPTION:
-        sp.update_playlist_description(playlist_id, DEFAULT_PLAYLIST_DESCRIPTION)
-    return playlist_id
+    if existing.unfinished:
+        raise UnfinishedPlaylist(sheet.name)
+    if not existing.described_as(DEFAULT_PLAYLIST_DESCRIPTION):
+        playlists.describe(existing.id, DEFAULT_PLAYLIST_DESCRIPTION)
+    return existing.id
 
 
 def publish_sets(
     g: GoogleAPI,
+    lists: RunLists,
     *,
     sp: Any,
     ss: SwingStationAPI,
@@ -663,10 +658,10 @@ def publish_sets(
         places = AliasedPlaces(places, names)
     result = PublishResult()
     try:
-        held = _held_sets()
+        held = lists.api_sets()
         sheets = [
             s
-            for s in recent_set_sheets(g, config.SWINGSTATION_BACKFILL_FROM)
+            for s in lists.set_sheets(config.SWINGSTATION_BACKFILL_FROM)
             if s.name not in skip
         ]
         events = ss.events()
@@ -723,7 +718,7 @@ def publish_sets(
         try:
             if tracks is None:
                 tracks = read_tracks_from_sheet(g, sheet.sheet_id)
-            playlist_id = _playlist(sp, sheet, tracks)
+            playlist_id = _playlist(sp, lists.spotify(sp), sheet, tracks)
             if playlist_id is None:
                 # Nothing on Spotify matches its tracks (a routines set of
                 # dancers' names, say): it can never be published, so it is
@@ -754,7 +749,7 @@ def publish_sets(
             ss.publish_social(social, dry_run=True)
             upload = ss.publish_social(social)
             published = upload.sets[0] if upload.sets else None
-            api_client().record_set_publishing(
+            recorded = api_client().record_set_publishing(
                 api_set.id,
                 SetPublishing(
                     spotify_playlist_id=playlist_id,
@@ -765,6 +760,7 @@ def publish_sets(
                     **(where or {}),
                 ),
             )
+            lists.record_set(recorded)
             if new_event is not None and upload.event_id:
                 # The event exists now: later sets at this venue use it.
                 events.append(
@@ -777,6 +773,12 @@ def publish_sets(
                     )
                 )
             result.published.append(sheet.name)
+        except UnfinishedPlaylist:
+            # Left pending, and takes no slot: the repair pass finishes the
+            # playlist, and a later run publishes it.
+            log.info("swingstation: %s waits for its playlist", sheet.name)
+            attempts -= 1
+            continue
         except SwingStationDailyLimit as exc:
             log.warning("swingstation: daily upload limit reached: %s", exc)
             result.daily_limit = True
@@ -811,6 +813,7 @@ class SetBackfill:
 
 def backfill_published_sets(
     g: GoogleAPI,
+    lists: RunLists,
     *,
     ss: SwingStationAPI,
     calendar: Any,
@@ -832,8 +835,8 @@ def backfill_published_sets(
     names = aliases or VenueAliases()
     if places is not None and len(names):
         places = AliasedPlaces(places, names)
-    held = _held_sets()
-    sheets = recent_set_sheets(g, config.SWINGSTATION_BACKFILL_FROM)
+    held = lists.api_sets()
+    sheets = lists.set_sheets(config.SWINGSTATION_BACKFILL_FROM)
     events = ss.events()
     looked_up: dict[str, Any] = {}
     out: list[SetBackfill] = []

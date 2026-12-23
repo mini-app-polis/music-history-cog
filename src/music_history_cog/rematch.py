@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from mini_app_polis import logger as logger_mod
@@ -30,15 +30,12 @@ import music_history_cog.config as config
 from music_history_cog._shared_deadline import shared_deadline_passed
 
 from .ingest_to_api import read_tracks_from_sheet
-from .repair import recent_set_sheets, today
+from .repair import today
 from .spotify_sync import create_spotify_playlist_for_file
-from .swingstation_publish import (
-    _held_sets,
-    event_for,
-    played_on,
-    spotify_url,
-    start_time,
-)
+from .swingstation_publish import event_for, played_on, spotify_url, start_time
+
+if TYPE_CHECKING:
+    from .run_lists import RunLists
 
 log = logger_mod.get_logger()
 
@@ -75,6 +72,7 @@ def _found_uris(sp: Any, tracks: list[dict]) -> list[str]:
 
 def rematch_sets(
     g: GoogleAPI,
+    lists: RunLists,
     *,
     sp: Any,
     ss: SwingStationAPI | None,
@@ -87,8 +85,9 @@ def rematch_sets(
     result = RematchResult()
     since = (on or today()) - dt.timedelta(days=config.REMATCH_LOOKBACK_DAYS)
     try:
-        sheets = recent_set_sheets(g, since)
-        held = _held_sets() if ss is not None else {}
+        sheets = lists.set_sheets(since)
+        held = lists.api_sets() if ss is not None else {}
+        playlists = lists.spotify(sp)
     except Exception as exc:
         log.error("rematch: could not list recent sets: %s", exc)
         result.failed.append(("rematch", f"listing: {exc}"))
@@ -99,16 +98,16 @@ def rematch_sets(
         if shared_deadline_passed():
             break
         try:
-            existing = sp.find_playlist_by_name(sheet.name)
-            if existing is None:
-                continue  # the repair pass rebuilds a missing playlist
-            playlist_id = str(existing["id"])
+            existing = playlists.named(sheet.name)
+            if existing is None or existing.unfinished:
+                continue  # the repair pass makes or finishes it
+            playlist_id = existing.id
             tracks = read_tracks_from_sheet(g, sheet.sheet_id)
             found = _found_uris(sp, tracks)
             have = set(sp.playlist_track_uris(playlist_id))
             if not [uri for uri in found if uri not in have]:
                 continue
-            refill = create_spotify_playlist_for_file(sp, sheet.name, found)
+            refill = create_spotify_playlist_for_file(playlists, sheet.name, found)
             if not refill.ok:
                 result.failed.append((sheet.name, f"refill: {refill.detail}"))
                 continue

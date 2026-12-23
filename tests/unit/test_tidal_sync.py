@@ -1,4 +1,4 @@
-"""tidal_sync: matching by title and length, playlists, radio and snapshot."""
+"""tidal_sync: matching, playlists, radio and snapshot."""
 
 from __future__ import annotations
 
@@ -6,15 +6,29 @@ import datetime as dt
 from unittest.mock import MagicMock
 
 import pytest
+from fakes import FakeService
 from mini_app_polis.tidal import TidalPlaylist, TidalTokenExpired, TidalTrack
 
 from music_history_cog import tidal_sync as ts
+from music_history_cog.playlists import Playlist, Playlists
 
 
-def _track(track_id: str, title: str, seconds: float | None = None) -> TidalTrack:
+def _track(
+    track_id: str, title: str, seconds: float | None = None, *artists: str
+) -> TidalTrack:
     return TidalTrack(
-        id=track_id, title=title, version=None, duration_seconds=seconds, isrc=None
+        id=track_id,
+        title=title,
+        version=None,
+        duration_seconds=seconds,
+        isrc=None,
+        artists=artists or ("A",),
     )
+
+
+def _picked(candidates, artist, title, length=None) -> str | None:
+    track = ts.pick_track(candidates, artist, title, length)
+    return track.id if track else None
 
 
 @pytest.mark.parametrize(
@@ -36,21 +50,75 @@ def test_parse_length(value, seconds) -> None:
     assert ts.parse_length(value) == seconds
 
 
-def test_with_a_length_only_a_close_duration_matches() -> None:
-    candidates = [
-        _track("ext", "Leave The Door Open (Extended)", 330.0),
-        _track("none", "Leave The Door Open", None),
-        _track("ok", "Leave The Door Open", 244.5),
-    ]
-    assert ts.pick_track(candidates, "Leave The Door Open", 242.0).id == "ok"
-    assert ts.pick_track(candidates, "Leave The Door Open", 200.0) is None
+def test_the_same_title_by_another_artist_is_no_match() -> None:
+    """The first result TIDAL gave for "Rihanna Stay", with its length right."""
+    cover = _track("cover", "Rihanna Stay", 240.0, "Muzziva")
+    assert _picked([cover], "Rihanna", "Stay", 240.0) is None
+    song = _track("song", "Stay", 240.0, "Rihanna")
+    assert _picked([cover, song], "Rihanna", "Stay", 240.0) == "song"
 
 
-def test_without_a_length_the_first_title_match_wins() -> None:
-    candidates = [_track("other", "Something Else"), _track("t", "Adorn (Remix)")]
-    assert ts.pick_track(candidates, "Adorn", None).id == "t"
-    assert ts.pick_track(candidates, "Nothing Like It", None) is None
-    assert ts.pick_track(candidates, "(  )", None) is None
+def test_a_short_title_inside_a_longer_one_is_no_match() -> None:
+    longer = _track("longer", "Stay With Me", 200.0, "Rihanna")
+    assert _picked([longer], "Rihanna", "Stay", 200.0) is None
+
+
+def test_the_length_chooses_between_matches_and_never_refuses_one() -> None:
+    album = _track("album", "Adorn", 193.0, "Miguel")
+    edit = _track("edit", "Adorn", 150.0, "Miguel")
+    unknown = _track("unknown", "Adorn", None, "Miguel")
+
+    assert _picked([unknown, album, edit], "Miguel", "Adorn", 155.0) == "edit"
+    # A DJ's edit is shorter than anything on TIDAL: the song still matches.
+    assert _picked([album], "Miguel", "Adorn", 90.0) == "album"
+    assert _picked([unknown], "Miguel", "Adorn", 193.0) == "unknown"
+
+
+def test_without_a_length_tidals_order_decides() -> None:
+    first = _track("first", "Adorn", 150.0, "Miguel")
+    second = _track("second", "Adorn", 193.0, "Miguel")
+    assert _picked([first, second], "Miguel", "Adorn") == "first"
+
+
+@pytest.mark.parametrize(
+    ("artist", "title"),
+    [
+        ("Drake feat. Rihanna", "Too Good"),
+        ("Drake", "Too Good (feat. Rihanna)"),
+        ("Drake & Rihanna", "Too Good"),
+        ("Drake", "Too Good"),
+    ],
+)
+def test_a_featured_artist_is_written_many_ways(artist, title) -> None:
+    song = _track("song", "Too Good", 263.0, "Drake", "Rihanna")
+    assert _picked([song], artist, title, 263.0) == "song"
+
+
+def test_the_in_an_artists_name_does_not_matter() -> None:
+    song = _track("song", "Macho Man", 200.0, "Village People")
+    assert _picked([song], "The Village People", "Macho Man") == "song"
+    band = _track("band", "This Is the Day", 200.0, "The The")
+    assert _picked([band], "The The", "This Is the Day") == "band"
+
+
+def test_a_version_the_set_did_not_name_comes_after_the_song_itself() -> None:
+    song = _track("song", "Hush", 180.0, "The Marías")
+    remix = _track("remix", "Hush (Still Woozy Remix)", 150.0, "The Marías")
+    live = _track("live", "Hush (Live)", 151.0, "The Marías")
+
+    # Its length is nearer a remix, but the DJ's edit is of the song.
+    assert _picked([remix, live, song], "The Marías", "Hush (93 Edit)", 150.0) == "song"
+    assert _picked([song, live, remix], "The Marías", "Hush (A Remix)", 180.0) == "song"
+    assert _picked([remix, live], "The Marías", "Hush (Live)", 150.0) == "live"
+    # The only one there is still counts.
+    assert _picked([live], "The Marías", "Hush", 180.0) == "live"
+
+
+def test_a_track_with_no_artist_is_no_match() -> None:
+    nameless = TidalTrack(
+        id="t", title="Adorn", version=None, duration_seconds=193.0, isrc=None
+    )
+    assert _picked([nameless], "Miguel", "Adorn", 193.0) is None
 
 
 def test_missing_settings_name_the_refresh_token(monkeypatch) -> None:
@@ -64,45 +132,65 @@ def test_missing_settings_name_the_refresh_token(monkeypatch) -> None:
     assert ts.get_tidal_client() is None
 
 
-def test_an_existing_set_playlist_is_refilled_not_created() -> None:
-    td = MagicMock()
-    td.find_playlist_by_name.return_value = TidalPlaylist("p1", "Set")
+def test_a_sets_playlist_says_whether_it_is_new() -> None:
+    service = FakeService(Playlist("p1", "Old"))
+    playlists = Playlists(service)
 
-    outcome = ts.create_tidal_playlist_for_set(td, "Set", ["a", "b", "a"])
+    old = ts.create_tidal_playlist_for_set(playlists, "Old", ["a", "b", "a"])
+    new = ts.create_tidal_playlist_for_set(playlists, "New", ["a"])
 
-    assert outcome == ts.TidalOutcome(True)
-    td.clear_playlist.assert_called_once_with("p1")
-    td.add_tracks.assert_called_once_with("p1", ["a", "b"])
-    td.create_playlist.assert_not_called()
+    assert old == ts.TidalOutcome(True, filled=True)
+    assert new == ts.TidalOutcome(True, created=True, filled=True)
+    assert service.tracks["p1"] == ["a", "b"]
 
 
 def test_no_tracks_makes_no_playlist() -> None:
+    service = FakeService()
+    outcome = ts.create_tidal_playlist_for_set(Playlists(service), "Set", [])
+    assert (outcome.ok, outcome.filled) == (True, False)
+    assert (service.steps, service.listings) == ([], 0)
+
+
+def test_tidal_as_a_playlist_service() -> None:
+    raw = TidalPlaylist("p", "Mix", tracks_total=4, description="d")
     td = MagicMock()
-    assert ts.create_tidal_playlist_for_set(td, "Set", []).ok
-    td.find_playlist_by_name.assert_not_called()
+    td.owned_playlists.return_value = [raw]
+    td.get_playlist.return_value = raw
+    td.create_playlist.return_value = "new"
+    service = ts.TidalPlaylists(td)
+
+    mix = Playlist("p", "Mix", "d", 4, raw)
+    assert (service.listing(), service.read("p")) == ([mix], mix)
+    assert service.create("Set", "d") == "new"
+    service.clear("p")
+    service.add("p", ["t"])
+    service.describe("p", "d2")
+    td.clear_playlist.assert_called_once_with("p")
+    td.add_tracks.assert_called_once_with("p", ["t"])
+    td.update_playlist_description.assert_called_once_with("p", "d2")
 
 
 def test_a_new_set_feeds_the_radio_unless_told_not_to(monkeypatch) -> None:
     monkeypatch.setenv("TIDAL_RADIO_PLAYLIST_ID", "radio")
     td = MagicMock()
     td.search_tracks.return_value = [_track("t1", "Song", 200.0)]
-    td.find_playlist_by_name.return_value = None
-    td.create_playlist.return_value = "new"
+    service = FakeService()
     tracks = [{"artist": "A", "title": "Song", "length": "3:20"}, {"title": "x"}]
 
-    outcome = ts.sync_set_to_tidal(td, "Set", tracks)
+    outcome = ts.sync_set_to_tidal(td, "Set", tracks, playlists=Playlists(service))
 
     assert outcome.created and outcome.ok
     td.search_tracks.assert_called_once_with("A Song")
-    assert td.add_tracks.call_args_list[-1].args == ("radio", ["t1"])
+    assert service.tracks[service.named("Set").id] == ["t1"]
+    td.add_tracks.assert_called_once_with("radio", ["t1"])
     td.trim_playlist.assert_called_once_with("radio", ts.RADIO_LIMIT)
 
-    td.reset_mock()
-    td.search_tracks.return_value = [_track("t1", "Song", 200.0)]
-    td.find_playlist_by_name.return_value = None
-    td.create_playlist.return_value = "new"
-    ts.sync_set_to_tidal(td, "Set", tracks, feed_radio=False)
-    assert [c.args[0] for c in td.add_tracks.call_args_list] == ["new"]
+    td.add_tracks.reset_mock()
+    ts.sync_set_to_tidal(
+        td, "Other", tracks, playlists=Playlists(service), feed_radio=False
+    )
+    assert service.tracks[service.named("Other").id] == ["t1"]
+    td.add_tracks.assert_not_called()
 
 
 def test_an_unset_radio_is_skipped_not_failed(monkeypatch) -> None:
@@ -116,12 +204,14 @@ def test_a_failed_radio_keeps_the_created_flag(monkeypatch) -> None:
     monkeypatch.setenv("TIDAL_RADIO_PLAYLIST_ID", "radio")
     td = MagicMock()
     td.search_tracks.return_value = [_track("t1", "Song")]
-    td.find_playlist_by_name.return_value = None
-    td.create_playlist.return_value = "new"
-    td.add_tracks.side_effect = [None, None]
     td.trim_playlist.side_effect = TidalTokenExpired("refused")
 
-    outcome = ts.sync_set_to_tidal(td, "Set", [{"artist": "A", "title": "Song"}])
+    outcome = ts.sync_set_to_tidal(
+        td,
+        "Set",
+        [{"artist": "A", "title": "Song"}],
+        playlists=Playlists(FakeService()),
+    )
 
     assert (outcome.ok, outcome.created, outcome.token_expired) == (False, True, True)
     assert outcome.detail.startswith("radio: ")
@@ -130,15 +220,20 @@ def test_a_failed_radio_keeps_the_created_flag(monkeypatch) -> None:
 def test_a_search_failure_is_an_outcome_not_a_raise() -> None:
     td = MagicMock()
     td.search_tracks.side_effect = RuntimeError("down")
-    outcome = ts.sync_set_to_tidal(td, "Set", [{"artist": "A", "title": "S"}])
+    outcome = ts.sync_set_to_tidal(
+        td,
+        "Set",
+        [{"artist": "A", "title": "S"}],
+        playlists=Playlists(FakeService()),
+    )
     assert not outcome.ok and "RuntimeError" in outcome.detail
 
 
 def test_the_snapshot_is_skipped_without_an_api_url(monkeypatch) -> None:
     monkeypatch.setattr(ts, "api_base_url", lambda: "")
-    td = MagicMock()
-    assert ts.push_tidal_playlists_to_api(td) is None
-    td.owned_playlists.assert_not_called()
+    service = FakeService()
+    assert ts.push_tidal_playlists_to_api(MagicMock(), Playlists(service)) is None
+    assert service.listings == 0
 
 
 def test_the_snapshot_carries_the_owner_and_each_playlist(monkeypatch) -> None:
@@ -158,7 +253,10 @@ def test_the_snapshot_carries_the_owner_and_each_playlist(monkeypatch) -> None:
         TidalPlaylist("", "nameless id"),
     ]
 
-    assert ts.push_tidal_playlists_to_api(td) == (1, 0)
+    assert ts.push_tidal_playlists_to_api(td, Playlists(ts.TidalPlaylists(td))) == (
+        1,
+        0,
+    )
 
     (payload,) = client.ingest_tidal_playlists.call_args.args
     (sent,) = payload.playlists

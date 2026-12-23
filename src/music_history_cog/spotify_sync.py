@@ -21,6 +21,7 @@ from mini_app_polis.spotify import SpotifyAPI, SpotifyTokenExpired
 from pydantic import ValidationError
 
 from .api_client import api_client
+from .playlists import Playlist, Playlists
 
 log = logger_mod.get_logger()
 
@@ -40,6 +41,9 @@ class SyncOutcome:
     #: A set playlist was created rather than refilled. Only a new set
     #: playlist puts its tracks on the radio playlist.
     created: bool = False
+    #: A set playlist was given its songs, created or refilled. False when
+    #: none of the set's songs matched, so there was nothing to give it.
+    filled: bool = False
     #: Spotify refused the refresh token. Not a sync failure: nothing will
     #: work until someone re-authorises, so the run reports that once.
     token_expired: bool = False
@@ -199,8 +203,56 @@ def fetch_all_playlists(sp: Any) -> list[dict]:
     return items
 
 
-def push_playlists_to_api(sp: Any) -> tuple[int, int] | None:
-    """Fetch all playlists and push a full snapshot to the Kaiano API.
+class SpotifyPlaylists:
+    """Spotify, as :class:`~music_history_cog.playlists.Playlists` needs it."""
+
+    def __init__(self, sp: SpotifyAPI) -> None:
+        self._sp = sp
+
+    @staticmethod
+    def _playlist(raw: dict) -> Playlist:
+        return Playlist(
+            id=str(raw.get("id") or ""),
+            name=str(raw.get("name") or ""),
+            description=str(raw.get("description") or ""),
+            tracks_total=int((raw.get("tracks") or {}).get("total") or 0),
+            raw=raw,
+        )
+
+    def listing(self) -> list[Playlist]:
+        """Every playlist visible to the account."""
+        return [
+            self._playlist(raw)
+            for raw in fetch_all_playlists(self._sp)
+            if isinstance(raw, dict)
+        ]
+
+    def read(self, playlist_id: str) -> Playlist:
+        """One playlist as it is now."""
+        return self._playlist(self._sp.get_playlist(playlist_id))
+
+    def create(self, name: str, description: str) -> str:
+        """Create a playlist; raises when Spotify made none."""
+        playlist_id = self._sp.create_playlist(name, description)
+        if not playlist_id:
+            raise RuntimeError(f"Spotify returned no playlist id for '{name}'")
+        return playlist_id
+
+    def clear(self, playlist_id: str) -> None:
+        """Take every song off a playlist."""
+        self._sp.clear_playlist(playlist_id)
+
+    def add(self, playlist_id: str, track_ids: list[str]) -> None:
+        """Add songs to a playlist, in order."""
+        self._sp.add_tracks_to_specific_playlist(playlist_id, track_ids)
+
+    def describe(self, playlist_id: str, description: str) -> None:
+        """Set a playlist's description."""
+        self._sp.update_playlist_description(playlist_id, description)
+
+
+def push_playlists_to_api(playlists: Playlists) -> tuple[int, int] | None:
+    """Push the run's playlists to the Kaiano API as a full snapshot.
 
     Returns ``(upserted, unchanged)`` on success, or None if the push was
     skipped because ``KAIANO_API_BASE_URL`` is not set. Both counts, because
@@ -220,10 +272,7 @@ def push_playlists_to_api(sp: Any) -> tuple[int, int] | None:
         )
         return None
 
-    raw_playlists = fetch_all_playlists(sp)
-    normalized = [
-        _normalize_playlist_item(p) for p in raw_playlists if isinstance(p, dict)
-    ]
+    normalized = [_normalize_playlist_item(p.raw) for p in playlists.all()]
 
     payload = SpotifyPlaylistsIngest(
         playlists=[
@@ -293,43 +342,23 @@ def update_spotify_radio_playlist(
 
 
 def create_spotify_playlist_for_file(
-    sp: SpotifyAPI, set_name: str, found_uris: list[str]
+    playlists: Playlists, set_name: str, found_uris: list[str]
 ) -> SyncOutcome:
-    """Create or replace a per-set Spotify playlist.
+    """Give a set's Spotify playlist its songs, creating it if there is none.
 
-    If a playlist with the given name already exists, it is cleared and
-    repopulated with ``found_uris``. Otherwise a new playlist is created,
-    and the outcome says so (``created``). With no tracks there is nothing
-    to publish and no playlist is made.
+    With no songs there is nothing to publish and no playlist is made. The
+    outcome says whether the playlist is new (``created``), which one left
+    unfinished when it was new still is.
 
-    Returns a ``SyncOutcome`` rather than a playlist ID, which no caller
-    uses. Failures come back as an outcome, as they do from its sibling,
-    rather than raising and being flattened into a generic failure a level
-    up.
+    Returns a ``SyncOutcome``. Failures come back as an outcome, as they do
+    from its sibling, rather than raising and being flattened into a generic
+    failure a level up; the playlist is left saying it is unfinished, and the
+    repair pass fills it again.
     """
     if not found_uris:
         return SyncOutcome.success()
-
     try:
-        existing = sp.find_playlist_by_name(set_name)
-        if existing:
-            playlist_id = existing["id"]
-            sp.clear_playlist(playlist_id)
-            sp.add_tracks_to_specific_playlist(playlist_id, found_uris)
-            return SyncOutcome.success()
-
-        playlist_id = sp.create_playlist(set_name, DEFAULT_PLAYLIST_DESCRIPTION)
-        if not playlist_id:
-            # A failure, not a silent None: a set with no tracks to add
-            # returns success before reaching here.
-            return SyncOutcome(
-                False, f"Spotify returned no playlist id for '{set_name}'"
-            )
-
-        unique_uris = list(dict.fromkeys(found_uris))
-        sp.add_tracks_to_specific_playlist(playlist_id, unique_uris)
-        return SyncOutcome(True, created=True)
-
+        new = playlists.fill(set_name, found_uris, DEFAULT_PLAYLIST_DESCRIPTION)
     except Exception as e:
         log.error(
             "Failed creating/updating playlist '%s': %s",
@@ -338,6 +367,7 @@ def create_spotify_playlist_for_file(
             exc_info=True,
         )
         return SyncOutcome.failure(e)
+    return SyncOutcome(True, created=new, filled=True)
 
 
 def get_spotify_client() -> SpotifyAPI | None:
@@ -362,12 +392,13 @@ def sync_set_to_spotify(
     set_name: str,
     tracks: list[dict],
     *,
+    playlists: Playlists,
     feed_radio: bool = True,
 ) -> SyncOutcome:
     """Search Spotify for each track and publish the set's playlist.
 
     The radio playlist is fed by playlist creation: a set's tracks are
-    appended to it only when its own playlist is created, not when an
+    appended to it only when its own playlist is first finished, not when an
     existing one is refilled. So a set reaches the radio once, however many
     times it is synced. A radio update that fails after the set playlist
     was created is reported and not retried — the set playlist exists, and
@@ -398,13 +429,18 @@ def sync_set_to_spotify(
             not_found,
         )
 
-        per_set = create_spotify_playlist_for_file(sp, set_name, found_uris)
+        per_set = create_spotify_playlist_for_file(playlists, set_name, found_uris)
         if not per_set.ok or not per_set.created or not feed_radio:
             return per_set
 
-        radio = update_spotify_radio_playlist(sp, radio_playlist_id(), found_uris)
+        radio_id = radio_playlist_id()
+        radio = update_spotify_radio_playlist(sp, radio_id, found_uris)
+        if radio_id:
+            playlists.refresh(radio_id)
         if not radio.ok:
-            return SyncOutcome(False, f"radio: {radio.detail}", created=True)
+            return SyncOutcome(
+                False, f"radio: {radio.detail}", created=True, filled=True
+            )
         return per_set
     except Exception as e:
         log.error("sync_set_to_spotify failed: %s", e, exc_info=True)

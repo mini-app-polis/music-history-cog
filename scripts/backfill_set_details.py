@@ -31,6 +31,7 @@ from mini_app_polis.google.calendar import CalendarFacade
 from mini_app_polis.google.places import PlacesFacade
 from mini_app_polis.swingstation import SwingStationAPI
 
+from music_history_cog.run_lists import RunLists
 from music_history_cog.swingstation_publish import (
     DEFAULT_START,
     SetBackfill,
@@ -76,8 +77,10 @@ def main() -> int:
     if ss is None:
         print("SWINGSTATION_API_KEY is not set", file=sys.stderr)
         return 1
+    g = GoogleAPI.from_env()
     fixes = backfill_published_sets(
-        GoogleAPI.from_env(),
+        g,
+        RunLists(g),
         ss=ss,
         calendar=CalendarFacade.from_env(),
         places=PlacesFacade.from_env(),
