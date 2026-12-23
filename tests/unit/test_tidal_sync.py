@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -112,6 +114,26 @@ def test_a_version_the_set_did_not_name_comes_after_the_song_itself() -> None:
     assert _picked([remix, live], "The Marías", "Hush (Live)", 150.0) == "live"
     # The only one there is still counts.
     assert _picked([live], "The Marías", "Hush", 180.0) == "live"
+
+
+def test_the_owners_choice_comes_before_any_other_match(monkeypatch) -> None:
+    monkeypatch.setitem(
+        ts.CHOSEN, ts._song_key("Bobby Brown", "My Perogative"), "right"
+    )
+    karaoke = _track("karaoke", "My Perogative (Karaoke Version)", 272.0, "Bobby Brown")
+    right = _track("right", "My Prerogative", 292.0, "Bobby Brown")
+
+    assert _picked([karaoke, right], "bobby brown", "My Perogative", 272.0) == "right"
+    # TIDAL no longer finds it: the song is matched like any other.
+    assert _picked([karaoke], "Bobby Brown", "My Perogative", 272.0) == "karaoke"
+
+
+def test_each_song_the_owner_chose_a_track_for_is_listed_once() -> None:
+    songs = json.loads(
+        Path(ts.__file__).with_name("tidal_songs.json").read_text(encoding="utf-8")
+    )
+    assert len(ts.CHOSEN) == len(songs)
+    assert all(key[0] and key[1] and track for key, track in ts.CHOSEN.items())
 
 
 @pytest.mark.parametrize("version", ["Commentary", "Extended"])

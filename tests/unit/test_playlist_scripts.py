@@ -15,6 +15,7 @@ import pytest
 from fakes import FakeLists, FakeService
 from mini_app_polis.tidal import TidalPlaylist, TidalPlaylistItem, TidalTrack
 
+from music_history_cog import tidal_sync
 from music_history_cog.playlists import UNFINISHED_REFILL, Playlist, Playlists
 from music_history_cog.repair import SetSheet
 
@@ -262,3 +263,15 @@ def test_a_failure_is_named_and_what_was_answered_is_kept(
     tidal.td.search_tracks.side_effect = answer
     assert _run(rematch, monkeypatch, "--out", str(tidal.out)) == 0
     tidal.td.search_tracks.assert_called_once_with("Nobody Lost")
+
+
+def test_the_rematch_takes_the_owners_choice_over_what_is_on_the_playlist(
+    monkeypatch,
+) -> None:
+    key = tidal_sync._song_key("Bryce Fox", "Bodie")
+    monkeypatch.setitem(tidal_sync.CHOSEN, key, "right")
+    right = TidalTrack("right", "Bodies", None, 143.0, None, ("Bryce Fox",))
+    other = TidalTrack("other", "Something Else", None, 143.0, None, ("Bryce Fox",))
+
+    song = ["Bryce Fox", "Bodie", "2:23"]
+    assert rematch._choose([other, right], song, {"other"}) is right

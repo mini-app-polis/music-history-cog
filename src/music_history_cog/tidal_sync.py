@@ -15,14 +15,19 @@ not name comes first, then the one with more of the artists the set names,
 and then the one nearest the sheet's length: the length chooses between
 matches and never refuses one, since a set can be played from a different
 edit than the one TIDAL has.
+
+A song the names alone cannot match is in ``tidal_songs.json`` with the track
+the owner chose for it.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from pathlib import Path
 
 from mini_app_polis import logger as logger_mod
 from mini_app_polis.api.contract import TidalPlaylistIngest, TidalPlaylistsIngest
@@ -242,11 +247,36 @@ def match_rank(
     )
 
 
+def _song_key(artist: str, title: str) -> tuple[str, str]:
+    return fold(artist), fold(title)
+
+
+#: The track the owner chose for a song, by the set's artist and title.
+CHOSEN: dict[tuple[str, str], str] = {
+    _song_key(song["artist"], song["title"]): song["tidal_id"]
+    for song in json.loads(
+        Path(__file__).with_name("tidal_songs.json").read_text(encoding="utf-8")
+    )
+}
+
+
+def chosen_track(
+    candidates: list[TidalTrack], artist: str, title: str
+) -> TidalTrack | None:
+    """The owner's choice for this song, if there is one and TIDAL has it."""
+    track_id = CHOSEN.get(_song_key(artist, title))
+    return next((t for t in candidates if t.id == track_id), None)
+
+
 def pick_track(
     candidates: list[TidalTrack], artist: str, title: str, length: float | None
 ) -> TidalTrack | None:
-    """The candidate that is this song, or None when none is: the one of the
-    best :func:`match_rank`, the first TIDAL gave of several as good."""
+    """The candidate that is this song, or None when none is: the owner's
+    choice, else the one of the best :func:`match_rank`, the first TIDAL gave
+    of several as good."""
+    chosen = chosen_track(candidates, artist, title)
+    if chosen is not None:
+        return chosen
     best: TidalTrack | None = None
     best_rank: MatchRank | None = None
     for track in candidates:

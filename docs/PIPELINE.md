@@ -129,6 +129,8 @@ trigger that arrives after its files were already handled finds nothing.
         does not name comes first, then the one with more of the artists the
         sheet names, then the one nearest the sheet's length, which only
         chooses between matches and never refuses one.
+        `src/music_history_cog/tidal_songs.json` comes before all of this: the
+        track the owner chose for a song the names cannot match.
 3. **Repair pass** over recent sets (below), then **SwingStation**: the
    newest sets the API holds without a SwingStation link are published from
    their Spotify playlist (dry run first), two a sweep, working back through

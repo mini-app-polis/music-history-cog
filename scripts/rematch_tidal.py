@@ -43,6 +43,7 @@ from music_history_cog.run_lists import RunLists
 from music_history_cog.tidal_sync import (
     DEFAULT_PLAYLIST_DESCRIPTION,
     SAME_RECORDING_SECONDS,
+    chosen_track,
     get_tidal_client,
     match_rank,
     parse_length,
@@ -143,7 +144,7 @@ def _choose(
     when it is the same recording."""
     artist, title, length = song[0], song[1], parse_length(song[2])
     best = pick_track(candidates, artist, title, length)
-    if best is None or best.id in now:
+    if best is None or best.id in now or chosen_track(candidates, artist, title):
         return best
     wanted = match_rank(best, artist, title, None)
     for track in candidates:
