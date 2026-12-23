@@ -1,3 +1,14 @@
+# [1.19.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.18.1...v1.19.0) (2026-12-23)
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.33.0 ([4ef75bf](https://github.com/mini-app-polis/music-history-cog/commit/4ef75bf7718e80af2204e5b7f2a04aacd04652d6))
+* **tidal:** ignore The in artist names and prefer the song itself over an unnamed remix or live version ([2df37b8](https://github.com/mini-app-polis/music-history-cog/commit/2df37b85d65d4f13d62b18bb2cd08c6bcf5d65ff))
+
+### Features
+
+* **playlists:** read each list once a run, mark unfinished playlists, match TIDAL by artist and title ([b7512ae](https://github.com/mini-app-polis/music-history-cog/commit/b7512ae1a839cd4a2f9cb9062f256ee978d6519b))
+
 ## [1.18.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.18.0...v1.18.1) (2026-12-23)
 
 ### Bug Fixes
