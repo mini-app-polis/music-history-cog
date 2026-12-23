@@ -8,9 +8,10 @@ counted on its own and never stops the Spotify sync, nor the reverse.
 A song is found on TIDAL by its artist and title: both must match, as
 :func:`mini_app_polis.music.match_level` judges it (a featured artist, ``&``,
 punctuation, an artist's ``The`` and a version such as ``- Radio Edit`` aside).
-Where several do, the closest title comes first, then one that is not a remix,
-live or other version the set did not name, and then the one nearest the sheet's
-length: the length chooses between matches and never refuses one, since a set can
+An artist TIDAL spells a little differently ("Gaustad" for "Grace Gaustad") is
+matched when none is spelled the same and the length agrees. Of several matches, one that is not a
+remix, live or other version the set did not name comes first, then the one with
+more of the artists the set names, and then the one nearest the sheet's length: the length chooses between matches and never refuses one, since a set can
 be played from a different edit than the one TIDAL has.
 """
 
@@ -19,11 +20,13 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from mini_app_polis import logger as logger_mod
 from mini_app_polis.api.contract import TidalPlaylistIngest, TidalPlaylistsIngest
 from mini_app_polis.environment import api_base_url, env_var_name
 from mini_app_polis.music import MatchLevel, match_level
+from mini_app_polis.music.matching import fold
 from mini_app_polis.tidal import (
     TidalAPI,
     TidalPlaylist,
@@ -127,11 +130,20 @@ _MATCHES = (MatchLevel.EXACT, MatchLevel.LIKELY)
 #: Words that name a different recording of a song. A set that does not say one
 #: was not playing it, as far as its sheet goes.
 _VERSION = re.compile(
-    r"\b(acoustic|a ?cappella|cover|demo|instrumental|karaoke|live|mashup|nightcore|"
-    r"orchestral|remix|re-?recorded|reverb|sessions?|slowed|sped up|unplugged)\b",
+    r"\b(acoustic|a ?cappella|commentary|cover|demo|extended|instrumental|karaoke|live|mashup|"
+    r"nightcore|orchestral|remix|re-?recorded|reverb|sessions?|slowed|sped up|"
+    r"unplugged)\b",
     re.IGNORECASE,
 )
 _THE = re.compile(r"\bthe\s+", re.IGNORECASE)
+
+#: How alike two spellings of an artist's name are, from 0 to 1, to be one
+#: name written differently ("Amber Mack" and "Amber Mark").
+NEAR_NAME = 0.85
+
+#: How close a track's duration is to the set's, in seconds, to be the same
+#: recording.
+SAME_RECORDING_SECONDS = 3.0
 
 
 def parse_length(value: object) -> float | None:
@@ -160,31 +172,72 @@ def _versions(title: str) -> set[str]:
     return {found.lower() for found in _VERSION.findall(title)}
 
 
+def _near_name(a: str, b: str) -> bool:
+    """Whether two artists' names are one name written differently: spaced
+    differently, misspelled, or one with words the other leaves out ("Gaustad"
+    and "Grace Gaustad", "Mar" and "Mar Omin").
+
+    ``a`` is the set's name. Words TIDAL adds must follow it: "Adele" is not
+    "Ryan Mackin Adele".
+    """
+    words_a, words_b = fold(a).split(), fold(b).split()
+    if not words_a or not words_b:
+        return False
+    if set(words_b) <= set(words_a) or words_b[: len(words_a)] == words_a:
+        return True
+    likeness = SequenceMatcher(None, "".join(words_a), "".join(words_b)).ratio()
+    return likeness >= NEAR_NAME
+
+
+#: How good a match is, lowest best: whether the artist's name is only near,
+#: whether it is a version the set did not name, (less) how many of its artists
+#: the set names, whether its duration is another recording's, how many of its
+#: artists the set does not name, how closely title and artist match, and how
+#: far its duration is from the set's.
+MatchRank = tuple[bool, bool, int, bool, int, int, float]
+
+
 def match_rank(
     track: TidalTrack, artist: str, title: str, length: float | None
-) -> tuple[int, bool, float] | None:
+) -> MatchRank | None:
     """How good a match ``track`` is for this song, lowest best, or None when
     it is another song.
 
-    Its artist and title must both match (:data:`_MATCHES`). The rank is how
-    closely, whether it is a version the set did not name, and how far its
-    duration is from ``length``: a track with no duration is the farthest.
+    Its artist and title must both match (:data:`_MATCHES`). An artist whose
+    name is only near counts too, after any whose name is the same, and only
+    where the duration agrees: two things that nearly match are not one that
+    does. A track with no duration is the farthest from any length.
     """
     if not track.artists:
         return None
     name = f"{track.title} ({track.version})" if track.version else track.title
-    artists = ", ".join(track.artists)
-    level = match_level(
-        (title, _THE.sub("", artist) or artist),
-        (name, _THE.sub("", artists) or artists),
-    )
-    if level not in _MATCHES:
-        return None
+    wanted = _THE.sub("", artist) or artist
+    artists = [_THE.sub("", a) or a for a in track.artists]
+    level = match_level((title, wanted), (name, ", ".join(artists)))
+    near = level not in _MATCHES
+    if near:
+        # The title alone: does it match, whoever the artist?
+        level = match_level((title, wanted), (name, wanted))
+        if level not in _MATCHES or not any(_near_name(wanted, a) for a in artists):
+            return None
+    # The set names a featured artist in either column.
+    credits = f" {fold(f'{wanted} {title}')} "
+    named = sum(f" {fold(a)} " in credits for a in artists)
     off = 0.0
     if length is not None:
         seconds = track.duration_seconds
         off = float("inf") if seconds is None else abs(seconds - length)
-    return _MATCHES.index(level), bool(_versions(name) - _versions(title)), off
+    if near and off > SAME_RECORDING_SECONDS:
+        return None
+    return (
+        near,
+        bool(_versions(name) - _versions(title)),
+        -named,
+        off > SAME_RECORDING_SECONDS,
+        len(artists) - named,
+        _MATCHES.index(level),
+        off,
+    )
 
 
 def pick_track(
@@ -193,7 +246,7 @@ def pick_track(
     """The candidate that is this song, or None when none is: the one of the
     best :func:`match_rank`, the first TIDAL gave of several as good."""
     best: TidalTrack | None = None
-    best_rank: tuple[int, bool, float] | None = None
+    best_rank: MatchRank | None = None
     for track in candidates:
         rank = match_rank(track, artist, title, length)
         if rank is not None and (best_rank is None or rank < best_rank):
