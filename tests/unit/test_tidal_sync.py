@@ -114,6 +114,62 @@ def test_a_version_the_set_did_not_name_comes_after_the_song_itself() -> None:
     assert _picked([live], "The Marías", "Hush", 180.0) == "live"
 
 
+@pytest.mark.parametrize("version", ["Commentary", "Extended"])
+def test_a_commentary_or_extended_version_comes_after_the_song_itself(version) -> None:
+    song = _track("song", "Adorn", 193.0, "Miguel")
+    other = _track("other", f"Adorn ({version})", 150.0, "Miguel")
+
+    # Its length is nearer the other version, but the set did not name one.
+    assert _picked([other, song], "Miguel", "Adorn", 150.0) == "song"
+    assert _picked([song, other], "Miguel", f"Adorn ({version})", 150.0) == "other"
+
+
+@pytest.mark.parametrize(
+    ("ours", "tidals"),
+    [
+        ("Grace Gaustad", "Gaustad"),
+        ("Mar", "Mar Omin"),
+        ("Soul Decision", "soulDecision"),
+        ("Amber Mack", "Amber Mark"),
+    ],
+)
+def test_an_artist_spelled_a_little_differently_is_the_last_choice(
+    ours, tidals
+) -> None:
+    near = _track("near", "Sandman", 200.0, tidals)
+    assert _picked([near], ours, "Sandman", 200.0) == "near"
+    same = _track("same", "Sandman", 260.0, ours)
+    assert _picked([near, same], ours, "Sandman", 200.0) == "same"
+    # The title still has to be the same one.
+    other = _track("other", "Sandcastle", 200.0, tidals)
+    assert _picked([other], ours, "Sandman", 200.0) is None
+
+
+def test_a_name_only_near_needs_the_length_to_agree() -> None:
+    near = _track("near", "Just a Friend", 150.0, "Mario Vazquez")
+    assert _picked([near], "Mario", "Just a Friend", 200.0) is None
+    # Words before the name make it someone else's.
+    other = _track("other", "Hello", 200.0, "Ryan Mackin Adele")
+    assert _picked([other], "Adele", "Hello", 200.0) is None
+
+
+def test_a_featured_artist_the_set_names_comes_first() -> None:
+    solo = _track("solo", "G Train", 200.0, "Thirdstory")
+    both = _track("both", "G Train", 230.0, "Thirdstory", "Pusha T")
+    pair = [solo, both]
+    assert _picked(pair, "Thirdstory", "G Train (Feat. Pusha T)", 200.0) == "both"
+    assert _picked(pair, "Thirdstory feat. Pusha T", "G Train", 200.0) == "both"
+
+
+def test_an_artist_the_set_leaves_out_matters_less_than_the_length() -> None:
+    """The sheet says only Sam Smith; a live one of him alone is longer."""
+    song = _track("song", "Dancing With A Stranger", 171.0, "Sam Smith", "Normani")
+    alone = _track("alone", "Dancing With A Stranger", 240.0, "Sam Smith")
+    wanted = ("Sam Smith", "Dancing With A Stranger")
+    assert _picked([alone, song], *wanted, 171.0) == "song"
+    assert _picked([song, alone], *wanted) == "alone"
+
+
 def test_a_track_with_no_artist_is_no_match() -> None:
     nameless = TidalTrack(
         id="t", title="Adorn", version=None, duration_seconds=193.0, isrc=None

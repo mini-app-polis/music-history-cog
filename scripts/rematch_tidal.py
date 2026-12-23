@@ -42,6 +42,7 @@ from music_history_cog.ingest_to_api import read_tracks_from_sheet
 from music_history_cog.run_lists import RunLists
 from music_history_cog.tidal_sync import (
     DEFAULT_PLAYLIST_DESCRIPTION,
+    SAME_RECORDING_SECONDS,
     get_tidal_client,
     match_rank,
     parse_length,
@@ -50,9 +51,6 @@ from music_history_cog.tidal_sync import (
 
 #: Answers kept between two writes of the cache.
 SAVE_EVERY = 25
-
-#: Two copies of a song this many seconds apart, or less, are one recording.
-SAME_RECORDING_SECONDS = 3.0
 
 
 class Answers:
