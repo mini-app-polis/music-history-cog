@@ -9,10 +9,11 @@ A song is found on TIDAL by its artist and title: both must match, as
 :func:`mini_app_polis.music.match_level` judges it (a featured artist, ``&``,
 punctuation, an artist's ``The`` and a version such as ``- Radio Edit`` aside).
 An artist TIDAL spells a little differently ("Gaustad" for "Grace Gaustad") is
-matched when none is spelled the same and the length agrees. Of several matches, one that is not a
-remix, live or other version the set did not name comes first, then the one with
-more of the artists the set names, and then the one nearest the sheet's length: the length chooses between matches and never refuses one, since a set can
-be played from a different edit than the one TIDAL has.
+matched when none is spelled the same and the length agrees. Of several matches,
+one that is not a remix, live or other version the set did not name comes first,
+then the one with more of the artists the set names, and then the one nearest the
+sheet's length: the length chooses between matches and never refuses one, since a
+set can be played from a different edit than the one TIDAL has.
 """
 
 from __future__ import annotations
