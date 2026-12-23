@@ -147,7 +147,12 @@ play times, the start of the day's first DJ booking), in the venue's time
 zone (found from the event's address with the Places API: the booking's
 location, else the day's all-day event's; Central when none can be looked
 up), else its first
-track's play time, else 17:00.
+track's play time, else 17:00. A set that starts before
+6 AM (`LATE_NIGHT_UNTIL`) is recorded under the day before, and published
+to SwingStation with its real date, the next morning's. Its booking is made
+from 11:59 PM to keep it on the day that owns it; the real start is the set's
+first track, in the venue's time zone, else the hours the booking's
+description opens with ("3am-6am"), else 11:59 PM.
 
 Where the set was played is recorded in the API with its start time: the
 calendar event's location, the venue's city, region, country and time zone
@@ -158,7 +163,8 @@ location that can be placed is published without one.
 `scripts/backfill_set_details.py` fills in sets published before either was
 recorded: those still at 17:00 get the calendar's start (republished with
 `replace`, which does not count against the daily upload limit) and those
-with no place get theirs. It lists what it found; `--apply` records it.
+with no place get theirs. `--start "<set name>" HH:MM` corrects a wrong
+start (local time at the venue). It lists what it found; `--apply` records it.
 
 ---
 

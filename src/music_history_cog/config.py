@@ -84,6 +84,11 @@ SWINGSTATION_NEW_EVENTS: dict[str, dict[str, str]] = {
 # its venue is the first booking's location that can be placed.
 SWINGSTATION_DJ_EVENT_WORD = "deejay"
 
+# A set that starts before this is a late-night shift owned by the day before:
+# its file, and so its record, carries that day. What needs the real date
+# (SwingStation) takes the next morning (swingstation_publish.played_on).
+LATE_NIGHT_UNTIL = dt.time(6)
+
 # SPOTIPY_REDIRECT_URI and LOGGING_LEVEL are read by common-python-utils
 # (mini_app_polis.config, mini_app_polis.logger), not here.
 

@@ -32,7 +32,13 @@ from music_history_cog._shared_deadline import shared_deadline_passed
 from .ingest_to_api import read_tracks_from_sheet
 from .repair import recent_set_sheets, today
 from .spotify_sync import create_spotify_playlist_for_file
-from .swingstation_publish import _held_sets, event_for, spotify_url, start_time
+from .swingstation_publish import (
+    _held_sets,
+    event_for,
+    played_on,
+    spotify_url,
+    start_time,
+)
 
 log = logger_mod.get_logger()
 
@@ -119,12 +125,11 @@ def rematch_sets(
                     (sheet.name, f"republish: venue {sheet.venue} has no event")
                 )
                 continue
+            starts = start_time(api_set.start_time, calendar, sheet.set_date, tracks)
             social = SocialSet(
                 spotify_url=spotify_url(playlist_id),
-                date=sheet.set_date,
-                start_time=start_time(
-                    api_set.start_time, calendar, sheet.set_date, tracks
-                ),
+                date=played_on(sheet.set_date, starts),
+                start_time=starts,
                 event_id=event_id,
                 new_event=new_event,
             )

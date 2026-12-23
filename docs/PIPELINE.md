@@ -77,6 +77,8 @@ retired once PostgreSQL is confirmed as the source of truth.
 - **Date:** `YYYY-MM-DD`, then a space. A name with an underscore there
   (`2027-01-15_MADjam.csv`) gets a sheet but is not sent to the API, and the
   run warns (`bad_filename_in_file`).
+  A set that starts before 6 AM is a late-night shift owned by the day before,
+  and its file carries that day. SwingStation still gets the real date.
 - **Number:** two digits (`-01`, not `-1`).
 - **Detail:** whatever follows the first dash with a space on both sides, so
   `Tri-State Swing` is all venue. It is not part of the venue; the site shows
@@ -85,7 +87,8 @@ retired once PostgreSQL is confirmed as the source of truth.
   `source_file` in the API and its playlists all carry it exactly as written.
   Two sets on one day need different names (a second file of the same name is
   a `possible_duplicate_`), and a set renamed in one place only is no longer
-  matched to its playlists.
+  matched to its playlists. `scripts/rename_set.py` renames the sheet and the
+  playlists; the API's record is changed there.
 - The API keeps the venue a set was first ingested with; sending the set
   again does not change it.
 

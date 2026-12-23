@@ -51,7 +51,7 @@ def test_the_held_start_time_wins() -> None:
 def test_the_overlapping_calendar_event_gives_the_start() -> None:
     calendar = MagicMock()
     calendar.list_events.return_value = [
-        _event(_at(0), _at(23, 59), all_day=True),
+        _all_day(12, 13, None),
         _event(_at(14), _at(16)),  # no overlap
         _event(_at(20), _at(23)),
     ]
@@ -115,6 +115,116 @@ def test_without_play_times_several_bookings_start_at_the_first() -> None:
         _located(_at(11), _at(11, 30), None),
     ]
     assert sp_mod.start_time(None, calendar, DAY, _tracks("")) == dt.time(11, 0)
+
+
+EASTERN = sp_mod.ZoneInfo("America/New_York")
+NEXT = DAY + dt.timedelta(days=1)
+
+
+def _late_night(note: str | None = "3am-6am", owner: dt.date = DAY) -> CalendarEvent:
+    """A 3 AM slot in New York, booked from 11:59 PM on the day that owns it."""
+    return CalendarEvent(
+        id="n",
+        summary="Deejaying",
+        start=dt.datetime.combine(owner, dt.time(23, 59), EASTERN),
+        end=dt.datetime.combine(owner + dt.timedelta(days=1), dt.time(6), EASTERN),
+        all_day=False,
+        location="31 Hampshire St, Mansfield, MA 02048, USA",
+        description=note,
+    )
+
+
+def _in_new_york() -> MagicMock:
+    places = MagicMock()
+    places.address.return_value = SimpleNamespace(
+        city="Mansfield", region="MA", country="US", time_zone="America/New_York"
+    )
+    return places
+
+
+def _start(events: list, *times: str) -> dt.time:
+    calendar = MagicMock()
+    calendar.list_events.return_value = events
+    return sp_mod.start_time(
+        None, calendar, DAY, _tracks(*(times or ("",))), places=_in_new_york()
+    )
+
+
+def test_a_time_before_six_is_the_next_morning() -> None:
+    assert sp_mod.played_on(DAY, dt.time(3, 5)) == NEXT
+    assert sp_mod.played_on(DAY, dt.time(5, 59)) == NEXT
+    assert sp_mod.played_on(DAY, dt.time(6)) == DAY
+    assert sp_mod.played_on(DAY, dt.time(23, 59)) == DAY
+
+
+def test_a_sets_day_runs_from_six_to_six() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = []
+    sp_mod.calendar_start(calendar, DAY, [])
+    opens, closes = calendar.list_events.call_args.args
+    assert (opens, closes) == (_at(6), _at(6) + dt.timedelta(days=1))
+
+
+def test_a_late_night_set_starts_at_its_first_track() -> None:
+    # Tracks are timed in Central: 2:05 there is 3:05 at the venue.
+    assert _start([_late_night()], "02:05:00", "03:14:00") == dt.time(3, 5)
+
+
+@pytest.mark.parametrize(
+    ("note", "start"),
+    [
+        ("3am-6am", dt.time(3)),
+        ("130am-330am", dt.time(1, 30)),
+        ("1:30 AM - 3:30 AM", dt.time(1, 30)),
+        ("1230am-2am", dt.time(0, 30)),
+        ("12am-2am", dt.time(0)),
+        ("JnJ Finals", dt.time(23, 59)),
+        ("99am-6am", dt.time(23, 59)),
+        (None, dt.time(23, 59)),
+    ],
+)
+def test_without_play_times_a_late_night_set_starts_at_its_noted_hours(
+    note, start
+) -> None:
+    assert _start([_late_night(note)]) == start
+
+
+def test_an_evening_booking_ignores_a_description_that_looks_like_hours() -> None:
+    evening = CalendarEvent(
+        id="e",
+        summary="Deejaying",
+        start=dt.datetime.combine(DAY, dt.time(20), EASTERN),
+        end=dt.datetime.combine(DAY, dt.time(23), EASTERN),
+        all_day=False,
+        location="31 Hampshire St, Mansfield, MA 02048, USA",
+        description="1am-2am",
+    )
+    assert _start([evening]) == dt.time(20)
+
+
+def test_the_day_before_owns_its_late_night_booking() -> None:
+    theirs = _late_night(owner=DAY - dt.timedelta(days=1))
+    assert _start([theirs]) == dt.time(17)
+    ours = _located(
+        dt.datetime.combine(DAY, dt.time(20), EASTERN),
+        dt.datetime.combine(DAY, dt.time(23), EASTERN),
+        None,
+    )
+    assert _start([theirs, ours]) == dt.time(20)
+
+
+def test_an_evening_set_that_ends_after_midnight_keeps_its_start() -> None:
+    evening = _located(_at(20), _at(23, 59), None)
+    calendar = MagicMock()
+    calendar.list_events.return_value = [evening]
+    tracks = _tracks("20:10:00", "23:30:00", "01:09:00")
+    assert sp_mod.start_time(None, calendar, DAY, tracks) == dt.time(20)
+
+
+def test_the_next_days_all_day_event_does_not_place_the_set() -> None:
+    calendar = MagicMock()
+    calendar.list_events.return_value = [_all_day(13, 14, MORRISTOWN)]
+    assert sp_mod.calendar_place(calendar, DAY, []) is None
 
 
 def test_without_play_times_and_no_booking_the_start_is_17() -> None:
@@ -914,6 +1024,29 @@ def test_a_set_the_calendar_gives_nothing_new_is_left_alone(
     ]
     _, payload = published.api.record_set_publishing.call_args.args
     assert payload.model_dump(exclude_unset=True) == {"start_time": dt.time(21, 0)}
+
+
+def test_a_given_start_replaces_a_wrong_one(published) -> None:
+    complete = published.sheets[2]
+
+    fixes = sp_mod.backfill_published_sets(
+        MagicMock(),
+        ss=published.ss,
+        calendar=published.calendar,
+        starts={complete.name: dt.time(3, 5)},
+        apply=True,
+    )
+
+    [fix] = [f for f in fixes if f.name == complete.name]
+    assert (fix.was, fix.start, fix.place) == (dt.time(19, 30), dt.time(3, 5), None)
+    assert fix.applied
+    social = published.ss.publish_social.call_args.args[0]
+    assert social.start_time == dt.time(3, 5)
+    # Recorded under the 3rd, really played the next morning.
+    assert social.date == published.sheets[2].set_date + dt.timedelta(days=1)
+    set_id, recorded = published.api.record_set_publishing.call_args.args
+    assert set_id == published.held[complete.name].id
+    assert recorded.start_time == dt.time(3, 5)
 
 
 def test_one_failure_does_not_stop_the_rest(published) -> None:
