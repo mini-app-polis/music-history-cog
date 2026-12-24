@@ -34,9 +34,7 @@ decision record on best-effort posting.
 Production flows (``process_new_files`` and ``ingest_live_history``) report
 through :class:`RunReport` with the default ``production_only=True``, which
 sends only when an API base URL resolves for the environment. The worker reports a
-run that raised through ``post_run_finding``. Local-only flows
-(``generate_summaries``, ``update_deejay_set_collection``) call with
-``production_only=False`` so they never send.
+run that raised through ``post_run_finding``.
 """
 
 from __future__ import annotations
@@ -105,14 +103,8 @@ _DEEJAY_ABSORBED_KWARGS = frozenset(
         "failed_set_labels",
         "api_ingest_success",
         "sets_attempted",
-        "collection_update",
         "unrecognized_filename_skips",
         "duplicate_csv_count",
-        "folders_processed",
-        "tabs_written",
-        "total_sets",
-        "json_snapshot_written",
-        "folder_names",
     }
 )
 

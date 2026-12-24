@@ -179,8 +179,8 @@ def process_message(
     A flow that raises is retried as a whole. That is safe for both flows
     because both are sweeps of what is currently in Drive: a CSV that was
     archived before the failure is not in the source folder the second
-    time, and live history re-sends the most recent file's plays, which
-    the API deduplicates.
+    time, and live history re-sends the newest files' plays, which the API
+    deduplicates.
     """
     message = _message_of(body, accepts)
     mode = message.payload.mode

@@ -2,6 +2,9 @@ import dataclasses
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+from mini_app_polis.api import KaianoApiError
+
 import music_history_cog.ingest_live_history as live
 
 
@@ -235,3 +238,61 @@ def test_the_run_id_reaches_the_report(monkeypatch) -> None:
         live.ingest_live_history(run_id="m-42")
 
     assert sent.call_args.args[0].run_id == "m-42"
+
+
+def _run_with(monkeypatch, downloads: list, client) -> tuple:
+    """One run over a file per download: ``(result or error, report)``."""
+    monkeypatch.setenv("KAIANO_API_BASE_URL", "https://example.test")
+    names = ["2024-01-16.m3u", "2024-01-15.m3u", "2024-01-14.m3u"][: len(downloads)]
+    drive = SimpleNamespace(
+        get_all_m3u_files=MagicMock(return_value=[{"id": n, "name": n} for n in names]),
+        download_m3u_file_data=MagicMock(side_effect=downloads),
+    )
+    entry = SimpleNamespace(dt="2024-01-15 22:30", title="Song", artist="Artist")
+    toolbox = MagicMock()
+    toolbox.parse.parse_m3u_lines.return_value = [entry]
+    with (
+        patch.object(
+            live.GoogleAPI, "from_env", return_value=SimpleNamespace(drive=drive)
+        ),
+        patch.object(live, "api_client", return_value=client),
+        patch.object(live, "M3UToolbox", return_value=toolbox),
+        patch.object(live.RunReport, "send", autospec=True) as sent,
+    ):
+        try:
+            result: object = live.ingest_live_history()
+        except live.PlaysNotSent as exc:
+            result = exc
+    sent.assert_called_once()
+    return result, sent.call_args.args[0]
+
+
+def test_only_the_two_newest_files_are_sent(monkeypatch) -> None:
+    client = MagicMock()
+    summary, _ = _run_with(monkeypatch, [["a"], ["b"], ["c"]], client)
+    assert client.ingest_live_plays.call_count == 2
+    assert (summary.files_processed, summary.plays_sent) == (2, 2)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [KaianoApiError(503, "down", "/v1/live-plays"), ConnectionError("no route")],
+)
+def test_a_failed_send_raises_after_the_report(monkeypatch, error) -> None:
+    client = MagicMock()
+    client.ingest_live_plays.side_effect = [error, None]
+
+    raised, report = _run_with(monkeypatch, [["a"], ["b"]], client)
+
+    assert isinstance(raised, live.PlaysNotSent)
+    assert str(raised) == "1 plays not sent from 2024-01-16.m3u"
+    assert client.ingest_live_plays.call_count == 2
+    assert dict(report.issues) == {"plays_failed": 1, "files_failed": 1}
+
+
+def test_an_unreadable_file_is_reported_and_does_not_raise(monkeypatch) -> None:
+    client = MagicMock()
+    summary, report = _run_with(monkeypatch, [RuntimeError("bad"), ["b"]], client)
+    assert (summary.files_processed, summary.files_failed) == (1, 1)
+    assert client.ingest_live_plays.call_count == 1
+    assert dict(report.issues) == {"files_failed": 1}

@@ -27,7 +27,7 @@ def test_main_posts_single_success_finding_when_llm_and_api_configured(
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic")
     monkeypatch.setenv("KAIANO_API_BASE_URL", "https://api.example")
 
-    fake_file = SimpleNamespace(id="f1", name="2024-01-02_My Venue.csv")
+    fake_file = SimpleNamespace(id="f1", name="2024-01-02 My Venue.csv")
     drive = SimpleNamespace(list_files=MagicMock(return_value=[fake_file]))
     g = SimpleNamespace(drive=drive)
 
@@ -64,7 +64,7 @@ def test_main_posts_single_success_finding_when_llm_and_api_configured(
     # counters, every one of which the cog shim dropped before the text
     # was built, and announced "Run completed successfully."
     text = report.text()
-    assert "dj set\n  + 2024-01-02_My Venue.csv" in text
+    assert "dj set\n  + 2024-01-02 My Venue.csv" in text
     assert text.startswith("Run complete in ")
 
 
@@ -91,7 +91,7 @@ def test_main_posts_single_warn_finding_when_sets_failed(monkeypatch) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic")
     monkeypatch.setenv("KAIANO_API_BASE_URL", "https://api.example")
 
-    fake_file = SimpleNamespace(id="f1", name="2024-01-02_My Venue.csv")
+    fake_file = SimpleNamespace(id="f1", name="2024-01-02 My Venue.csv")
     drive = SimpleNamespace(list_files=MagicMock(return_value=[fake_file]))
     g = SimpleNamespace(drive=drive)
 
@@ -212,7 +212,7 @@ def _fake_drive_for_failure(tmp_path):
 def test_temp_file_is_removed_in_all_cases(tmp_path, monkeypatch):
     monkeypatch.setattr(process_new_files.tempfile, "tempdir", str(tmp_path))
     g = _fake_drive_for_failure(tmp_path)
-    file_meta = {"id": "file-temp", "name": "2024-01-03_WithTemp.csv"}
+    file_meta = {"id": "file-temp", "name": "2024-01-03 WithTemp.csv"}
 
     g.drive.upload_csv_as_google_sheet.side_effect = RuntimeError("boom")
 
@@ -278,7 +278,7 @@ def test_process_csv_file_skips_archive_move_when_already_archived():
     archive step does not call move_file a second time. Prevents retries
     from crashing on files that completed their archive step before a
     later task errored."""
-    file_meta = {"id": "file-123", "name": "2024-01-03_Venue.csv"}
+    file_meta = {"id": "file-123", "name": "2024-01-03 Venue.csv"}
 
     def download_file(file_id: str, dest: str) -> None:
         with open(dest, "w") as f:
@@ -584,7 +584,7 @@ def test_api_ingest_success_is_false_when_preparation_failed():
 
 def test_extract_year_from_filename_returns_year_from_valid_name():
     assert (
-        process_new_files._extract_year_from_filename("2024-01-15_My Set.csv") == "2024"
+        process_new_files._extract_year_from_filename("2024-01-15 My Set.csv") == "2024"
     )
 
 
@@ -596,43 +596,15 @@ def test_extract_year_from_filename_returns_none_for_empty_string():
     assert process_new_files._extract_year_from_filename("") is None
 
 
-# -- _extract_date_and_venue ---------------------------------------------------
-
-
-def test_extract_date_and_venue_parses_standard_name():
-    date, venue = process_new_files._extract_date_and_venue("2024-01-15 MADjam WCS")
-    assert date == "2024-01-15"
-    assert venue == "MADjam WCS"
-
-
-def test_extract_date_and_venue_reads_a_days_second_set():
-    assert process_new_files._extract_date_and_venue("2022-03-25-02 ESS Camp") == (
-        "2022-03-25",
-        "ESS Camp",
-    )
-
-
-def test_extract_date_and_venue_leaves_out_the_detail():
-    assert process_new_files._extract_date_and_venue(
-        "2027-01-15 MADjam - Novice Finals"
-    ) == ("2027-01-15", "MADjam")
-
-
-def test_extract_date_and_venue_returns_none_when_no_date():
-    date, venue = process_new_files._extract_date_and_venue("No Date")
-    assert date is None
-    assert venue is None
-
-
 # -- rename_file_as_duplicate --------------------------------------------------
 
 
 def test_rename_file_as_duplicate_calls_drive_rename():
     mock_drive = SimpleNamespace(rename_file=MagicMock())
     g = SimpleNamespace(drive=mock_drive)
-    process_new_files.rename_file_as_duplicate(g, "file-id", "2024-01-01_Set.csv")
+    process_new_files.rename_file_as_duplicate(g, "file-id", "2024-01-01 Set.csv")
     mock_drive.rename_file.assert_called_once_with(
-        "file-id", "possible_duplicate_2024-01-01_Set.csv"
+        "file-id", "possible_duplicate_2024-01-01 Set.csv"
     )
 
 
@@ -641,7 +613,7 @@ def test_process_csv_file_skips_when_duplicate_exists_in_year_folder():
     in the year folder is renamed with possible_duplicate_ prefix and
     skipped (no upload, no archive). Exercises the row-level dedup
     guard documented in evaluator.yaml via the flow entry point."""
-    filename = "2024-01-03_Duplicate Venue.csv"
+    filename = "2024-01-03 Duplicate Venue.csv"
     file_meta = {"id": "file-dup", "name": filename}
 
     def download_file(file_id: str, dest: str) -> None:
@@ -649,7 +621,7 @@ def test_process_csv_file_skips_when_duplicate_exists_in_year_folder():
             f.write("Title,Artist\nSong,Artist\n")
 
     existing_file = SimpleNamespace(
-        name="2024-01-03_Duplicate Venue.csv",
+        name="2024-01-03 Duplicate Venue.csv",
         id="existing-file",
     )
 
@@ -682,6 +654,40 @@ def test_process_csv_file_skips_when_duplicate_exists_in_year_folder():
     assert stats.sets_imported == 0
 
 
+# -- names that are not a set's -------------------------------------------------
+
+
+def test_process_csv_file_refuses_a_name_that_is_not_a_sets(tmp_path):
+    g = _fake_drive_for_failure(tmp_path)
+    stats = process_new_files.CsvPipelineStats()
+    file_meta = {"id": "file-1", "name": "2024-13-40 Venue.csv"}
+
+    assert process_new_files.process_csv_file(g, file_meta, "2024", stats) == "failed"
+
+    g.drive.download_file.assert_not_called()
+    assert (stats.sets_failed, stats.sets_imported) == (1, 0)
+
+
+def test_a_refused_name_is_an_issue():
+    stats = process_new_files.CsvPipelineStats(refused_names=[("a.csv", "no date")])
+    assert process_new_files._real_issue(stats) is True
+    assert process_new_files._common_eval(stats)["set_name_refused"] == 1
+
+
+def test_a_mark_that_cannot_be_made_does_not_stop_the_next():
+    rename = MagicMock(side_effect=[RuntimeError("quota"), None])
+    g = SimpleNamespace(drive=SimpleNamespace(rename_file=rename))
+
+    process_new_files._mark_for_rename(
+        g, [{"id": "a", "name": "a.csv"}, {"id": "b", "name": "b.csv"}]
+    )
+
+    assert [c.args for c in rename.call_args_list] == [
+        ("a", "RENAME_a.csv"),
+        ("b", "RENAME_b.csv"),
+    ]
+
+
 # -- process_non_csv_file ------------------------------------------------------
 
 
@@ -711,8 +717,8 @@ def test_main_flow_continues_after_single_file_failure(monkeypatch) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     monkeypatch.setenv("KAIANO_API_BASE_URL", "")
 
-    file_1 = SimpleNamespace(id="f-1", name="2024-01-01_Failing Venue.csv")
-    file_2 = SimpleNamespace(id="f-2", name="2024-02-01_Good Venue.csv")
+    file_1 = SimpleNamespace(id="f-1", name="2024-01-01 Failing Venue.csv")
+    file_2 = SimpleNamespace(id="f-2", name="2024-02-01 Good Venue.csv")
 
     drive = SimpleNamespace(list_files=MagicMock(return_value=[file_1, file_2]))
     g = SimpleNamespace(drive=drive)
@@ -849,7 +855,7 @@ def test_flow_level_failure_after_import_is_not_counted_as_failed(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     monkeypatch.setenv("KAIANO_API_BASE_URL", "")
 
-    fake_file = SimpleNamespace(id="f1", name="2024-01-02_My Venue.csv")
+    fake_file = SimpleNamespace(id="f1", name="2024-01-02 My Venue.csv")
     drive = SimpleNamespace(list_files=MagicMock(return_value=[fake_file]))
     g = SimpleNamespace(drive=drive)
     captured: dict = {}
@@ -885,7 +891,7 @@ def test_flow_level_failure_before_import_still_counts_as_failed(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     monkeypatch.setenv("KAIANO_API_BASE_URL", "")
 
-    fake_file = SimpleNamespace(id="f1", name="2024-01-02_My Venue.csv")
+    fake_file = SimpleNamespace(id="f1", name="2024-01-02 My Venue.csv")
     drive = SimpleNamespace(list_files=MagicMock(return_value=[fake_file]))
     g = SimpleNamespace(drive=drive)
     captured: dict = {}

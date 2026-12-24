@@ -13,9 +13,8 @@ exemptions:
       that excludes trashed files), a read-only files().get for a
       file's parents, and the word "update" in a dict key. There is no
       files().update(..., body={"trashed": True}) call. The cog's only
-      deletions, through g.drive.delete_file, remove Google Sheets it
-      created itself: the year summary sheet replaced before
-      regeneration, and the sheet rolled back when a set's API ingest
+      deletion, through g.drive.delete_file, removes a Google Sheet it
+      created itself: the sheet rolled back when a set's API ingest
       fails. Source CSVs are moved to Archive or renamed, never removed.
       Whole-rule because PIPE-005 findings carry no file location, so
       an exemption narrowed with `paths` cannot cover them.

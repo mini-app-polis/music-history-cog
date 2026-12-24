@@ -20,9 +20,10 @@ declared in `mini-app-polis/infra`:
 
 **Locally**, everything comes from this repo's own Doppler `dev` config: run
 `doppler setup` once per clone (it reads `doppler.yaml`), then
-`doppler run -- …`. No `.env` file is read, and local commands use `dev`: a
-command that must act on production would say `--config prd` explicitly
-(ecosystem-standards CFG-003), and none in this repository does.
+`doppler run -- …`. No `.env` file is read, and local commands use `dev`. A
+command that acts on production names its config explicitly, `-c prd`
+(ecosystem-standards CFG-003); those are the scripts listed in the
+[README](../README.md#commands-that-act-on-production).
 `.env.example` lists the names; `uv run check-doppler-keys` (from
 miniapppolis-common-utils) checks that `dev` holds every one.
 
@@ -74,9 +75,7 @@ the API's `/v1/tidal/authorize`, which saves it to Doppler.
 200 tracks after each new set, as Spotify's is. Unset, new sets'
 tracks are not added to a radio playlist, with a warning; it is not a failure.
 
-Only a new set feeds the radio, so the backfill leaves it empty. To fill it
-once from the newest set playlists, run `python -m music_history_cog.seed_tidal_radio`
-(a dry run), then again with `--apply`; it replaces what the radio holds.
+Only a new set feeds the radio; the backfill does not.
 
 The repair pass gives every set played on or after `TIDAL_BACKFILL_FROM`
 (default 1990-01-01, the whole history) its TIDAL playlist, at most
@@ -104,7 +103,13 @@ sign-in link), never as Spotify's.
 Spotify's catalog grows, so once a day, in the run whose local hour
 (`TIMEZONE`) is `REMATCH_HOUR` (default 4), sets played within
 `REMATCH_LOOKBACK_DAYS` (default 30) are searched on Spotify again, at most
-`REMATCH_MAX_PER_RUN` (default 5) a run. A set that now has tracks its
+`REMATCH_MAX_PER_RUN` (default 5) a run. With more sets than that, they are
+taken in turn: the sets of the window, newest first, that many a day, starting
+again at the newest after the last. The day's turn is worked out from the date
+(the day number, modulo how many days a round takes), so nothing is stored; when
+the number of sets changes how long a round is, the turn can jump, and a set
+waits for the next round. With no more sets than the limit, all are searched
+every day. A set that now has tracks its
 playlist lacks has the playlist refilled, and if it is on SwingStation it is
 republished with `replace` (after a dry run), keeping its likes and plays.
 The radio playlist is not touched.
@@ -170,10 +175,3 @@ recorded: those still at 17:00 get the calendar's start (republished with
 `replace`, which does not count against the daily upload limit) and those
 with no place get theirs. `--start "<set name>" HH:MM` corrects a wrong
 start (local time at the venue). It lists what it found; `--apply` records it.
-
----
-
-## Local-only flows
-
-The columns and column order of summary sheets (`ALLOWED_HEADERS`,
-`desiredOrder`) are constants in `config.py`, not environment variables.

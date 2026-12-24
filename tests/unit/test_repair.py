@@ -45,7 +45,21 @@ def test_set_name_drops_only_a_trailing_csv(sheet, expected) -> None:
     ],
 )
 def test_parse_set_name(name, expected) -> None:
-    assert repair._parse_set_name(name) == expected
+    assert repair.parse_set_name(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "problem"),
+    [
+        ("2026-10-02 TC Rebels", None),
+        ("2026-10-02_untitled", "it has no venue after its date"),
+        ("2026-10-02 ", "it has no venue after its date"),
+        ("2026-13-40 Nowhere", "it does not start with a real date"),
+        ("untitled", "it does not start with a real date"),
+    ],
+)
+def test_name_problem_says_what_is_wrong(name, problem) -> None:
+    assert repair.name_problem(name) == problem
 
 
 def test_nothing_recent_means_no_api_or_spotify_calls(monkeypatch) -> None:

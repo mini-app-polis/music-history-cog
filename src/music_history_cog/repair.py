@@ -118,7 +118,7 @@ def set_name(sheet_name: str) -> str:
     return name[:-4] if name.lower().endswith(".csv") else name
 
 
-def _parse_set_name(name: str) -> tuple[dt.date, str] | None:
+def parse_set_name(name: str) -> tuple[dt.date, str] | None:
     """``(date, venue)`` from a set's name (:data:`SET_NAME`), or None."""
     match = SET_NAME.match(name.strip())
     if not match:
@@ -127,6 +127,18 @@ def _parse_set_name(name: str) -> tuple[dt.date, str] | None:
         return dt.date.fromisoformat(match.group(1)), match.group(2)
     except ValueError:
         return None
+
+
+def name_problem(name: str) -> str | None:
+    """What keeps a set's name from giving its date and venue, or None."""
+    name = name.strip()
+    if parse_set_name(name) is not None:
+        return None
+    try:
+        dt.date.fromisoformat(name[:10])
+    except ValueError:
+        return "it does not start with a real date"
+    return "it has no venue after its date"
 
 
 def today() -> dt.date:
@@ -150,7 +162,7 @@ def year_sheets(g: GoogleAPI, folder_id: str) -> list[SetSheet]:
         if f.mime_type != SHEET_MIME:
             continue
         name = set_name(f.name or "")
-        parsed = _parse_set_name(name)
+        parsed = parse_set_name(name)
         if parsed is not None:
             sheets.append(SetSheet(f.id, name, parsed[0], parsed[1]))
     return sheets
