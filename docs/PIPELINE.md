@@ -75,8 +75,8 @@ retired once PostgreSQL is confirmed as the source of truth.
 | `2027-01-15-02 MADjam - Novice Finals.csv` | 2027-01-15 | MADjam | Both |
 
 - **Date:** `YYYY-MM-DD`, then a space. A name with an underscore there
-  (`2027-01-15_MADjam.csv`) gets a sheet but is not sent to the API, and the
-  run warns (`bad_filename_in_file`).
+  (`2027-01-15_MADjam.csv`), a date that does not exist or a missing venue is
+  not a set's name: the file is not imported ([RENAME_](#file-name-prefixes)).
   A set that starts before 6 AM is a late-night shift owned by the day before,
   and its file carries that day. SwingStation still gets the real date.
 - **Number:** two digits (`-01`, not `-1`).
@@ -107,8 +107,12 @@ trigger that arrives after its files were already handled finds nothing.
 
 1. **Clear status prefixes.** `FAILED_`, `possible_duplicate_` and `Copy of `
    are stripped, unless the bare name is already taken, so earlier failures
-   are retried.
+   are retried. `RENAME_` is stripped only when the rest is a set's name.
 2. **Per file:**
+   - A CSV whose name does not give a real date and a venue → left in place,
+     nothing downloaded, uploaded or archived. The run report names it and
+     what is wrong (`set_name_refused`), then it is marked `RENAME_…` so the
+     next sweeps pass over it until it is renamed.
    - No four-digit year prefix (`2025-…` / `2025_…`) → left in place.
    - Not a CSV → moved into its year folder.
    - CSV whose name already exists in its year folder → renamed
@@ -150,8 +154,8 @@ others. A new music service adds its playlists in one place, there.
 **Ingest before archive.** A CSV leaves the drop zone only once the API has
 its set. If the ingest fails (an API error, no base URL, no client), the
 sheet just uploaded is deleted and the CSV renamed `FAILED_`; the next run
-strips the prefix and imports it from scratch. A filename without a venue,
-or a sheet with no tracks, has nothing to send and is archived.
+strips the prefix and imports it from scratch. A sheet with no tracks has
+nothing to send and is archived.
 
 **The radio follows the set playlist.** A set's tracks are appended to the
 radio playlist only when its own playlist is new and has all of its songs —
@@ -268,5 +272,8 @@ Reports are sent only where an API base URL resolves for the environment
 - **`possible_duplicate_`** — a sheet of that name is already in the year
   folder, or the folder could not be read. Cleared and checked again by the
   next sweep.
+- **`RENAME_`** — the CSV's name does not give a real date and a venue. It was
+  reported once. Rename it as `YYYY-MM-DD Venue.csv`, with or without the
+  prefix, and the next sweep imports it.
 - **Spotify** runs only when `SPOTIPY_CLIENT_ID`, `SPOTIPY_CLIENT_SECRET` and
   `SPOTIPY_REFRESH_TOKEN` are all set; otherwise it is skipped, not failed.

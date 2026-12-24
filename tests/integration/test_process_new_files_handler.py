@@ -346,17 +346,72 @@ def test_an_archive_failure_still_ingests_and_the_next_run_does_not_double_inges
     assert "archive_move_failed" in api.reports()[0]["description"]
 
 
-def test_a_filename_without_a_venue_imports_but_skips_ingest(
+@pytest.mark.parametrize(
+    ("name", "problem"),
+    [
+        ("2025-10-04_untitled.csv", "it has no venue after its date"),
+        ("2025-13-40 MADjam.csv", "it does not start with a real date"),
+        ("untitled.csv", "it does not start with a real date"),
+    ],
+)
+def test_a_file_whose_name_is_not_a_sets_is_refused_and_reported_once(
+    google: FakeGoogle, api: FakeApi, handler, name: str, problem: str
+) -> None:
+    drive = google.drive
+    drive.add_file(SOURCE_FOLDER, name, SET_CSV)
+    drive.fail("download_file", AssertionError("downloaded"), times=None)
+
+    handler(_event("msg-1"))
+
+    # Still in the drop zone; no sheet, no archive, nothing ingested.
+    assert drive.names_in(SOURCE_FOLDER) == [f"RENAME_{name}"]
+    assert drive.path("2025") is None
+    assert api.bodies("/v1/ingest") == []
+    assert api.severities() == ["WARN"]
+    description = api.reports()[0]["description"]
+    assert "set_name_refused" in description
+    assert name in description
+    assert problem in description
+    assert "1 to look at" in description
+    assert "processed" not in description
+
+    handler(_event("msg-2"))
+
+    assert drive.names_in(SOURCE_FOLDER) == [f"RENAME_{name}"]
+    assert len(api.reports()) == 1
+
+
+@pytest.mark.parametrize("new_name", [f"{SET_NAME}.csv", f"RENAME_{SET_NAME}.csv"])
+def test_a_refused_file_imports_on_the_first_sweep_after_it_is_renamed(
+    google: FakeGoogle, api: FakeApi, handler, new_name: str
+) -> None:
+    """With or without the prefix the sweep put on it."""
+    drive = google.drive
+    file_id = drive.add_file(SOURCE_FOLDER, "2025-10-04_MADjam.csv", SET_CSV)
+    handler(_event("msg-1"))
+    assert api.bodies("/v1/ingest") == []
+
+    drive.rename_file(file_id, new_name)
+    handler(_event("msg-2"))
+
+    [ingest] = api.bodies("/v1/ingest")
+    assert (ingest["source_file"], ingest["venue"]) == (SET_NAME, "MADjam")
+    assert drive.names_in(SOURCE_FOLDER) == []
+    assert drive.names_in(drive.path("2025", "Archive")) == [f"{SET_NAME}.csv"]
+    assert api.severities() == ["WARN", "SUCCESS"]
+
+
+def test_a_refused_file_does_not_stop_the_sets_beside_it(
     google: FakeGoogle, api: FakeApi, handler
 ) -> None:
-    google.drive.add_file(SOURCE_FOLDER, "2025-10-04_untitled.csv", SET_CSV)
+    google.drive.add_file(SOURCE_FOLDER, "2025-10-03_untitled.csv", SET_CSV)
+    google.drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
 
     handler(_event())
 
-    assert len(google.drive.sheets_in(google.drive.path("2025"))) == 1
-    assert api.bodies("/v1/ingest") == []
-    assert api.severities() == ["WARN"]
-    assert "bad_filename_in_file" in api.reports()[0]["description"]
+    assert [b["source_file"] for b in api.bodies("/v1/ingest")] == [SET_NAME]
+    description = api.reports()[0]["description"]
+    assert "1 processed, 1 to look at" in description
 
 
 def test_non_csv_and_unrecognised_files(

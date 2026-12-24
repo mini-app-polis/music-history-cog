@@ -29,7 +29,12 @@ from music_history_cog.ingest_to_api import (
     read_tracks_from_sheet,
 )
 from music_history_cog.rematch import rematch_due, rematch_sets
-from music_history_cog.repair import SET_NAME, repair_recent_sets, set_name
+from music_history_cog.repair import (
+    name_problem,
+    parse_set_name,
+    repair_recent_sets,
+    set_name,
+)
 from music_history_cog.run_lists import RunLists
 from music_history_cog.spotify_sync import (
     get_spotify_client,
@@ -52,6 +57,10 @@ from music_history_cog.tidal_sync import (
 )
 
 log = logger_mod.get_logger()
+
+#: Put on a CSV whose name does not give a real date and a venue, once the
+#: run report has named it: later sweeps pass over it until it is renamed.
+RENAME_PREFIX = "RENAME_"
 
 
 @dataclass
@@ -85,7 +94,9 @@ class CsvPipelineStats:
     #: fail, or be switched off, without touching the other.
     tidal_failed: int = 0
     tidal_token_expired: bool = False
-    bad_filename_in_file: int = 0  # post-import path: could not extract date/venue
+    #: CSVs left in the drop zone because their name does not give a real
+    #: date and a venue: ``(filename, what is wrong)``.
+    refused_names: list[tuple[str, str]] = field(default_factory=list)
     ingest_skipped_no_tracks: int = 0
     ingest_skipped_env_missing: int = 0
     #: The API client could not be imported or constructed. Distinct from
@@ -141,6 +152,11 @@ class CsvPipelineStats:
         list it is reported from cannot disagree.
         """
         return len(self.repair_failures)
+
+    @property
+    def set_name_refused(self) -> int:
+        """How many CSVs were refused for their name: one per refused_names."""
+        return len(self.refused_names)
 
     #: SwingStation (swingstation_publish.py): sets published, failures
     #: ``(set, what)``, sets skipped for a venue with no event
@@ -198,7 +214,7 @@ def _real_issue(stats: CsvPipelineStats) -> bool:
         or stats.spotify_token_expired
         or stats.tidal_failed > 0
         or stats.tidal_token_expired
-        or stats.bad_filename_in_file > 0
+        or stats.set_name_refused > 0
         or stats.track_read_failed > 0
         or stats.archive_move_failed > 0
         or stats.non_csv_move_failed > 0
@@ -231,7 +247,7 @@ _ISSUE_FIELDS: tuple[tuple[str, str | None], ...] = (
     ("tidal_failed", None),
     # Its note carries the sign-in link, built in _issue_counts.
     ("tidal_token_expired", None),
-    ("bad_filename_in_file", None),
+    ("set_name_refused", None),
     ("track_read_failed", None),
     (
         "archive_move_failed",
@@ -336,7 +352,7 @@ def _common_eval(stats: CsvPipelineStats) -> dict:
         "spotify_token_expired": stats.spotify_token_expired,
         "tidal_failed": stats.tidal_failed,
         "tidal_token_expired": stats.tidal_token_expired,
-        "bad_filename_in_file": stats.bad_filename_in_file,
+        "set_name_refused": stats.set_name_refused,
         "track_read_failed": stats.track_read_failed,
         "archive_move_failed": stats.archive_move_failed,
         "non_csv_move_failed": stats.non_csv_move_failed,
@@ -354,12 +370,37 @@ def _common_eval(stats: CsvPipelineStats) -> dict:
     }
 
 
+def _marked_for_rename(filename: str) -> bool:
+    """Whether an earlier sweep refused this file for its name."""
+    return filename.lower().startswith(RENAME_PREFIX.lower())
+
+
+def _mark_for_rename(g: GoogleAPI, files: list[dict]) -> None:
+    """Mark refused CSVs ``RENAME_``, so later sweeps do not report them again.
+
+    Called once the run report has named them: a run stopped before its
+    report leaves them unmarked, and the redelivery reports them. Outside the
+    run deadline, so a run that used up its time still marks what it reported.
+    """
+    logger = get_prefect_logger()
+    for file_metadata in files:
+        name = file_metadata["name"]
+        try:
+            with without_run_deadline():
+                g.drive.rename_file(file_metadata["id"], f"{RENAME_PREFIX}{name}")
+        except Exception as exc:
+            logger.error("Could not mark %s for renaming: %s", name, exc)
+
+
 def normalize_prefixes_in_source(drive) -> None:
     """Remove leading status prefixes from files in the CSV source folder.
 
     If a file name starts with 'FAILED_', 'possible_duplicate_', or 'Copy of ' (case-insensitive),
     this will attempt to rename it to the stripped base name, but only if that target name does
     not already exist in the source folder.
+
+    A file marked ``RENAME_`` loses the prefix only once the rest of its name
+    is a set's name.
 
     This function expects the new Drive facade / DriveFacade interface.
     """
@@ -389,6 +430,10 @@ def normalize_prefixes_in_source(drive) -> None:
                 prefix = original_name[: len(POSSIBLE_DUPLICATE_PREFIX)]
             elif lower.startswith(COPY_OF_PREFIX.lower()):
                 prefix = original_name[: len(COPY_OF_PREFIX)]
+            elif _marked_for_rename(original_name):
+                rest = original_name[len(RENAME_PREFIX) :]
+                if name_problem(set_name(rest)) is None:
+                    prefix = original_name[: len(RENAME_PREFIX)]
 
             if not prefix:
                 continue
@@ -517,22 +562,6 @@ def _extract_year_from_filename(filename: str) -> str | None:
     year = match.group(1) if match else None
     log.debug(f"Extracted year: {year} from filename: {filename}")
     return year
-
-
-def _extract_date_and_venue(
-    base_name: str,
-) -> tuple[str, str] | tuple[None, None]:
-    """
-    Extract date and venue from a base filename.
-    Returns (date_str, venue_str) or (None, None) if no match.
-    e.g. "2024-01-15 MADjam" → ("2024-01-15", "MADjam"), and the same for
-    "2024-01-15-02 MADjam", the day's second set, and for
-    "2024-01-15 MADjam - Novice Finals".
-    """
-    match = SET_NAME.match(base_name.strip())
-    if not match:
-        return None, None
-    return match.group(1), match.group(2)
 
 
 def _normalize_csv(file_path: str) -> None:
@@ -984,12 +1013,18 @@ def _process_csv_at(
     logger.info(f"\n🚧 Processing: {filename}")
 
     try:
+        base_name = os.path.splitext(filename)[0]
+        parsed = parse_set_name(base_name)
+        if parsed is None:
+            # The sweep refuses such a file before it gets here.
+            raise ValueError(f"not a set's name: {name_problem(base_name)}")
+        set_date, venue = parsed
+
         g.drive.download_file(file_id, temp_path)
         _normalize_csv(temp_path)
         logger.info(f"Downloaded and normalized file: {filename}")
 
         year_folder_id = g.drive.ensure_folder(config.DJ_SETS_FOLDER_ID, year)
-        base_name = os.path.splitext(filename)[0]
         exists = file_exists_with_base_name(g, year_folder_id, base_name)
         if exists is None and shared_deadline_passed():
             # The check was refused, not inconclusive. Nothing is written
@@ -1027,26 +1062,15 @@ def _process_csv_at(
                     stats.track_read_failed += 1
                 tracks = None
 
-            set_date, venue = _extract_date_and_venue(base_name)
-            if set_date and venue:
-                outcome = _ingest_set_to_api(
-                    spreadsheet_id=sheet_id,
-                    set_date=set_date,
-                    venue=venue,
-                    label=base_name,
-                    g=g,
-                    stats=stats,
-                    tracks=tracks,
-                )
-            else:
-                logger.warning(
-                    "Could not extract date/venue from filename; "
-                    "skipping API ingest for %s",
-                    base_name,
-                )
-                if stats is not None:
-                    stats.bad_filename_in_file += 1
-                outcome = "skipped"
+            outcome = _ingest_set_to_api(
+                spreadsheet_id=sheet_id,
+                set_date=set_date.isoformat(),
+                venue=venue,
+                label=base_name,
+                g=g,
+                stats=stats,
+                tracks=tracks,
+            )
         except (RunOutOfTime, RunDeadlineReached) as exc:
             # Stopped between upload and archive. Undo the upload so the
             # redelivery finds the CSV, not a duplicate of it.
@@ -1101,39 +1125,38 @@ def _process_csv_at(
             if stats is not None:
                 stats.archive_move_failed += 1
 
-        if set_date and venue:
-            # Contained deliberately: the set is imported, so nothing from
-            # here may reach the outer handler and re-brand it FAILED_.
-            try:
-                _sync_set_to_spotify(
-                    sheet_id=sheet_id,
-                    set_name=base_name,
-                    label=base_name,
-                    g=g,
-                    lists=lists,
-                    stats=stats,
-                    tracks=tracks,
-                )
-                # After Spotify's, and contained on its own: a TIDAL
-                # failure counts only TIDAL's counters.
-                _sync_set_to_tidal(
-                    sheet_id=sheet_id,
-                    set_name=base_name,
-                    label=base_name,
-                    g=g,
-                    lists=lists,
-                    stats=stats,
-                    tracks=tracks,
-                )
-            except Exception as post_exc:
-                logger.error(
-                    "Post-import step raised for %s (set is imported): %s",
-                    base_name,
-                    post_exc,
-                    exc_info=True,
-                )
-                if stats is not None:
-                    stats.post_import_failed += 1
+        # Contained deliberately: the set is imported, so nothing from
+        # here may reach the outer handler and re-brand it FAILED_.
+        try:
+            _sync_set_to_spotify(
+                sheet_id=sheet_id,
+                set_name=base_name,
+                label=base_name,
+                g=g,
+                lists=lists,
+                stats=stats,
+                tracks=tracks,
+            )
+            # After Spotify's, and contained on its own: a TIDAL
+            # failure counts only TIDAL's counters.
+            _sync_set_to_tidal(
+                sheet_id=sheet_id,
+                set_name=base_name,
+                label=base_name,
+                g=g,
+                lists=lists,
+                stats=stats,
+                tracks=tracks,
+            )
+        except Exception as post_exc:
+            logger.error(
+                "Post-import step raised for %s (set is imported): %s",
+                base_name,
+                post_exc,
+                exc_info=True,
+            )
+            if stats is not None:
+                stats.post_import_failed += 1
 
         return "imported"
 
@@ -1175,6 +1198,8 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
     stats = CsvPipelineStats()
     # What every step below works from, each list read once (run_lists.py).
     lists = RunLists(g)
+    # Files refused for their name, marked once the report has gone.
+    to_mark: list[dict] = []
 
     for file_metadata in files:
         filename = file_metadata["name"]
@@ -1187,6 +1212,17 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         if shared_deadline_passed():
             raise RunOutOfTime(f"run deadline reached before {filename}")
         logger.debug(f"Processing file: {filename}")
+
+        if filename.lower().endswith(".csv"):
+            if _marked_for_rename(filename):
+                continue  # reported by the sweep that marked it
+            problem = name_problem(set_name(filename))
+            if problem is not None:
+                logger.warning("⚠️ Not importing %s: %s", filename, problem)
+                stats.sets_attempted += 1
+                stats.refused_names.append((filename, problem))
+                to_mark.append(file_metadata)
+                continue
 
         year = _extract_year_from_filename(filename)
         if not year:
@@ -1415,6 +1451,17 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
         report.note("unrecognized_filename")
 
     for reason, count, note in _issue_counts(stats):
+        if reason == "set_name_refused":
+            for name, problem in stats.refused_names:
+                report.issue(
+                    reason,
+                    name,
+                    detail=(
+                        f"{problem}: rename it in the drop zone, as "
+                        '"YYYY-MM-DD Venue.csv", and the next sweep imports it'
+                    ),
+                )
+            continue
         if reason == "repair_failed":
             # Named, because "a repair failed" is no use without which.
             for name, what in stats.repair_failures:
@@ -1446,6 +1493,7 @@ def process_new_csv_files_flow(*, run_id: str | None = None) -> None:
             report.issue(reason, note if index == 0 else None)
 
     report.send(notable=saw_input)
+    _mark_for_rename(g, to_mark)
 
 
 def _rematch(
