@@ -124,7 +124,7 @@ def test_the_owners_choice_comes_before_any_other_match(monkeypatch) -> None:
     right = _track("right", "My Prerogative", 292.0, "Bobby Brown")
 
     assert _picked([karaoke, right], "bobby brown", "My Perogative", 272.0) == "right"
-    # TIDAL no longer finds it: the song is matched like any other.
+    # When TIDAL does not find it, the song is matched like any other.
     assert _picked([karaoke], "Bobby Brown", "My Perogative", 272.0) == "karaoke"
 
 
