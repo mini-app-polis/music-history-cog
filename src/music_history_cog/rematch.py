@@ -5,7 +5,8 @@ synced may be there now. Once a day, in the run whose local hour is
 :data:`~music_history_cog.config.REMATCH_HOUR`, recent sets (played within
 :data:`~music_history_cog.config.REMATCH_LOOKBACK_DAYS`) are searched again,
 at most :data:`~music_history_cog.config.REMATCH_MAX_PER_RUN` a run, since
-each costs a Spotify search per track.
+each costs a Spotify search per track. With more sets than that, each day
+takes the next ones, by the date alone (:func:`sets_for`).
 
 A set whose search now finds tracks its playlist lacks has its playlist
 refilled, in the set's order. If the set is on SwingStation it is republished
@@ -30,7 +31,7 @@ import music_history_cog.config as config
 from music_history_cog._shared_deadline import shared_deadline_passed
 
 from .ingest_to_api import read_tracks_from_sheet
-from .repair import today
+from .repair import SetSheet, today
 from .spotify_sync import create_spotify_playlist_for_file
 from .swingstation_publish import event_for, played_on, spotify_url, start_time
 
@@ -58,6 +59,23 @@ def rematch_due(now: dt.datetime | None = None) -> bool:
     return local.hour == config.REMATCH_HOUR
 
 
+def sets_for(day: dt.date, sheets: list[SetSheet], limit: int) -> list[SetSheet]:
+    """The day's ``limit`` sets of ``sheets`` (newest first).
+
+    The list is taken ``limit`` at a time, one lot a day, and starts again
+    after the last lot, which is filled up from the front of the list. A new
+    set joins at the front, so the ones still to come move further back
+    rather than being passed over.
+    """
+    if limit <= 0:
+        return []
+    if len(sheets) <= limit:
+        return sheets
+    lots = -(-len(sheets) // limit)
+    start = day.toordinal() % lots * limit
+    return (sheets + sheets)[start : start + limit]
+
+
 def _found_uris(sp: Any, tracks: list[dict]) -> list[str]:
     found: list[str] = []
     for t in tracks:
@@ -83,7 +101,8 @@ def rematch_sets(
     """Search recent sets again; refill playlists that gain tracks and
     republish them to SwingStation. Never raises for one set's failure."""
     result = RematchResult()
-    since = (on or today()) - dt.timedelta(days=config.REMATCH_LOOKBACK_DAYS)
+    day = on or today()
+    since = day - dt.timedelta(days=config.REMATCH_LOOKBACK_DAYS)
     try:
         sheets = lists.set_sheets(since)
         held = lists.api_sets() if ss is not None else {}
@@ -94,7 +113,7 @@ def rematch_sets(
         return result
 
     events: list[SwingStationEvent] | None = None
-    for sheet in sheets[: max(config.REMATCH_MAX_PER_RUN, 0)]:
+    for sheet in sets_for(day, sheets, config.REMATCH_MAX_PER_RUN):
         if shared_deadline_passed():
             break
         try:

@@ -104,7 +104,13 @@ sign-in link), never as Spotify's.
 Spotify's catalog grows, so once a day, in the run whose local hour
 (`TIMEZONE`) is `REMATCH_HOUR` (default 4), sets played within
 `REMATCH_LOOKBACK_DAYS` (default 30) are searched on Spotify again, at most
-`REMATCH_MAX_PER_RUN` (default 5) a run. A set that now has tracks its
+`REMATCH_MAX_PER_RUN` (default 5) a run. With more sets than that, they are
+taken in turn: the sets of the window, newest first, that many a day, starting
+again at the newest after the last. The day's turn is worked out from the date
+(the day number, modulo how many days a round takes), so nothing is stored; when
+the number of sets changes how long a round is, the turn can jump, and a set
+waits for the next round. With no more sets than the limit, all are searched
+every day. A set that now has tracks its
 playlist lacks has the playlist refilled, and if it is on SwingStation it is
 republished with `replace` (after a dry run), keeping its likes and plays.
 The radio playlist is not touched.

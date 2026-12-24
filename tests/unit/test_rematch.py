@@ -124,12 +124,54 @@ def test_a_missing_or_unfinished_playlist_is_left_to_the_repair_pass(world) -> N
     assert result == rematch.RematchResult()
 
 
-def test_the_cap_limits_the_sets_searched(world, monkeypatch) -> None:
+def test_the_cap_limits_the_sets_searched_and_the_next_day_goes_on(
+    world, monkeypatch
+) -> None:
     monkeypatch.setattr(rematch.config, "REMATCH_MAX_PER_RUN", 1)
-    result = rematch.rematch_sets(
-        SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss
-    )
-    assert result.refilled == [world.sheets[0].name]
+    searched = [
+        rematch.rematch_sets(
+            SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss, on=day
+        ).refilled
+        for day in (dt.date(2026, 12, 15), dt.date(2026, 12, 16))
+    ]
+    assert sorted(searched) == sorted([s.name] for s in world.sheets)
+
+
+DAY = dt.date(2026, 12, 20)
+
+
+def test_every_set_has_its_turn_over_several_days() -> None:
+    sheets = [_sheet(day) for day in range(12, 0, -1)]
+    days = [rematch.sets_for(DAY + dt.timedelta(n), sheets, 5) for n in range(3)]
+
+    assert [len(day) for day in days] == [5, 5, 5]
+    assert {s.name for day in days for s in day} == {s.name for s in sheets}
+    # Then round again.
+    assert rematch.sets_for(DAY + dt.timedelta(3), sheets, 5) == days[0]
+
+
+def test_no_more_sets_than_the_limit_are_all_searched_every_day() -> None:
+    sheets = [_sheet(day) for day in range(5, 0, -1)]
+    for n in range(4):
+        assert rematch.sets_for(DAY + dt.timedelta(n), sheets, 5) == sheets
+    assert rematch.sets_for(DAY, sheets, 0) == []
+
+
+@pytest.mark.parametrize("first", range(3))
+def test_a_new_set_arriving_leaves_none_out(first: int) -> None:
+    """Whichever lot the round starts on, and whichever day the set arrives."""
+    old = [_sheet(day) for day in range(12, 0, -1)]
+    new = _sheet(13)
+    for arrives in range(1, 4):
+        turns = [
+            rematch.sets_for(
+                DAY + dt.timedelta(first + n), [new, *old] if n >= arrives else old, 5
+            )
+            for n in range(6)
+        ]
+        # A round and a day at most between a set's turns, the new one's too.
+        assert {s.name for t in turns[:4] for s in t} >= {s.name for s in old}
+        assert new in [s for t in turns[arrives : arrives + 3] for s in t]
 
 
 def test_the_deadline_stops_the_pass(world, monkeypatch) -> None:

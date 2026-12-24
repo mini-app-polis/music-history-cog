@@ -87,7 +87,7 @@ optional `request`.
 | **tidal_sync.py** | The same for TIDAL, with matching by artist and title. |
 | **playlists.py** | A service's playlists: listed once a run, and filled so that a playlist says when it is unfinished. |
 | **run_lists.py** | The lists a run works from: set sheets, API sets and playlists, each read once. |
-| **rematch.py** | The daily re-match: recent sets searched on Spotify again; playlists that gain tracks are refilled and republished to SwingStation. |
+| **rematch.py** | The daily re-match: recent sets searched on Spotify again, in turn; playlists that gain tracks are refilled and republished to SwingStation. |
 | **swingstation_publish.py** | Publishes sets to SwingStation from their Spotify playlists, newest first, and backfills the history. |
 | **ingest_live_history.py** | Production live-play ingest from the two newest `.m3u` files. |
 | **update_deejay_set_collection.py** | Local-only collection + JSON rebuild. |
