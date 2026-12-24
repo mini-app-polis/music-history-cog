@@ -16,9 +16,7 @@ music-catalog-cog.
 It reads CSV files from a Google Drive drop zone, normalizes and uploads them
 as Google Sheets into year folders, ingests each set to the API, archives the
 CSV and builds the set's Spotify playlist. It also sends the plays in the
-two newest VirtualDJ `.m3u` files to the API, and keeps two local-only tools for
-cross-checks during the PostgreSQL migration: the master collection
-spreadsheet with its JSON snapshot, and per-year summary sheets.
+two newest VirtualDJ `.m3u` files to the API.
 
 **Production** runs on AWS Lambda as the `deejay` function, behind its FIFO
 SQS queue, declared in [`mini-app-polis/infra`](https://github.com/mini-app-polis/infra)
@@ -46,13 +44,6 @@ optional `request`.
 | `process-new-files` | **process-new-csv-files** | `process_new_files.py` | New CSVs → Sheets → API ingest → archive; Spotify and TIDAL sync; then the repair pass over recent sets. |
 | `ingest-live-history` | **ingest-live-history** | `ingest_live_history.py` | The two newest VirtualDJ `.m3u` files from Drive → `POST /v1/live-plays` (not every history file). |
 
-### Local-only (not served; PostgreSQL cutover helpers)
-
-| Flow | Script |
-|------|--------|
-| **update-dj-set-collection** | `update_deejay_set_collection.py` |
-| **generate-summaries** | `generate_summaries.py` |
-
 ---
 
 ## Inputs
@@ -70,8 +61,6 @@ optional `request`.
 - **API** — Sets go to `POST /v1/ingest`, live plays to `POST /v1/live-plays`, the Spotify and TIDAL playlist catalogs to `POST /v1/spotify/playlists` and `POST /v1/tidal/playlists`, and one run report per production run to `POST /v1/notify`, under `repo="music-history-cog"`.
 - **Spotify** — Each set's playlist, and new sets' tracks on the radio playlist.
 - **TIDAL** — The same on TIDAL, independently of Spotify.
-- **Master collection** (local flow) — `update_deejay_set_collection.py` rebuilds the master spreadsheet and JSON snapshot (`DEEJAY_SET_COLLECTION_JSON_PATH`).
-- **Summary sheets** (local flow) — `generate_summaries.py` builds “{Year} Summary” sheets using `deduplicate_summary.py`.
 
 ---
 
@@ -90,9 +79,6 @@ optional `request`.
 | **rematch.py** | The daily re-match: recent sets searched on Spotify again, in turn; playlists that gain tracks are refilled and republished to SwingStation. |
 | **swingstation_publish.py** | Publishes sets to SwingStation from their Spotify playlists, newest first, and backfills the history. |
 | **ingest_live_history.py** | Production live-play ingest from the two newest `.m3u` files. |
-| **update_deejay_set_collection.py** | Local-only collection + JSON rebuild. |
-| **generate_summaries.py** | Local-only summary generation. |
-| **deduplicate_summary.py** | CLI / helper to deduplicate summary spreadsheets. |
 
 ---
 
@@ -113,8 +99,9 @@ is this cog's own, `MUSIC_HISTORY_COG_API_KEY` (machine name
 **Prerequisites:** Python ≥ 3.14, [uv](https://docs.astral.sh/uv/), and the
 [Doppler CLI](https://docs.doppler.com/docs/install-cli). Secrets come from
 this repo's own Doppler `dev` config — nothing reads a `.env` file, and local
-commands use `dev`. A command that must act on production would say
-`--config prd` explicitly (ecosystem-standards CFG-003); none here does.
+commands use `dev`, except the scripts that
+[act on production](#commands-that-act-on-production), which say so explicitly
+(ecosystem-standards CFG-003).
 
 ```bash
 brew install gnupg dopplerhq/cli/doppler   # once per machine
@@ -144,18 +131,30 @@ outside production unless `CSV_SOURCE_FOLDER_ID` is set in your shell (a
 test drop-zone folder): left on the default it would archive the real drop
 zone's CSVs into the development API.
 
-**Local-only flows** — run modules directly. These call `post_run_finding(..., production_only=False)`, so their run reports are logged and never sent, whatever is set in your shell:
+### Commands that act on production
+
+The sets and playlists are only in production, so these scripts run with
+production's settings, named explicitly with `-c prd`. Each lists what it would
+do and changes nothing until it is run again with `--apply`; its docstring has
+every option.
+
+| Script | What it changes with `--apply` |
+|--------|--------|
+| **scripts/rename_set.py** | Renames a set: its sheet (moved to its new year's folder) and its Spotify and TIDAL playlists. The API's record is changed there. |
+| **scripts/backfill_set_details.py** | Fills in published sets' missing start time and place in the API, and republishes to SwingStation those whose start changed. |
+| **scripts/list_short_playlists.py** | Marks playlists with too few songs as unfinished, so the repair pass fills them. |
+| **scripts/rematch_tidal.py** | Matches every set's TIDAL playlist again and fills those that differ. |
 
 ```bash
-doppler run -- uv run python -m music_history_cog.generate_summaries
-doppler run -- uv run python -m music_history_cog.update_deejay_set_collection
+doppler run -p music-history-cog -c prd -- uv run python scripts/rename_set.py "2026-01-01 Venue" "2025-12-31 Venue"
+doppler run -p music-history-cog -c prd -- uv run python scripts/rename_set.py "2026-01-01 Venue" "2025-12-31 Venue" --apply
+
+doppler run -p music-history-cog -c prd -- uv run python scripts/backfill_set_details.py
+doppler run -p music-history-cog -c prd -- uv run python scripts/backfill_set_details.py --apply
 ```
 
-**deduplicate_summary** (spreadsheet IDs as arguments):
-
-```bash
-doppler run -- uv run python -u src/music_history_cog/deduplicate_summary.py <spreadsheet_id> [spreadsheet_id ...]
-```
+`scripts/get_spotify_refresh_token.py` runs under `dev`, but writes the token it
+gets to production ([docs/SPOTIFY_SETUP.md](docs/SPOTIFY_SETUP.md)).
 
 ---
 

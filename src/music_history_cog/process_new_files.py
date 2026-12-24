@@ -339,7 +339,6 @@ def _common_eval(stats: CsvPipelineStats) -> dict:
             and stats.ingest_prepare_failed == 0
         ),
         "sets_attempted": stats.sets_attempted,
-        "collection_update": False,
         "unrecognized_filename_skips": stats.skipped_bad_filename,
         "duplicate_csv_count": stats.duplicate_csv,
         "ingest_skipped_no_tracks": stats.ingest_skipped_no_tracks,
@@ -468,29 +467,6 @@ def normalize_prefixes_in_source(drive) -> None:
         log.error(f"normalize_prefixes_in_source: unexpected error: {e}")
 
 
-# --- Utility: remove summary file for a given year ---
-def remove_summary_file_for_year(g: GoogleAPI, year: str) -> None:
-    """Remove the summary sheet for the given year from Drive if it exists."""
-    try:
-        summary_folder_id = g.drive.ensure_folder(
-            config.DJ_SETS_FOLDER_ID, config.SUMMARY_FOLDER_NAME
-        )
-        summary_name = f"{year} Summary"
-
-        # List files in the Summary folder and delete any exact name matches
-        files = g.drive.list_files(
-            summary_folder_id, include_folders=False, trashed=False
-        )
-        for f in files:
-            if (f.name or "") == summary_name:
-                g.drive.delete_file(f.id)
-                log.info(
-                    f"🗑️ Deleted existing summary file '{summary_name}' for year {year}"
-                )
-    except Exception as e:
-        log.error(f"Failed to remove summary file for year {year}: {e}")
-
-
 # --- Utility: check for duplicate base filename in a folder ---
 def file_exists_with_base_name(
     g: GoogleAPI, folder_id: str, base_name: str
@@ -547,7 +523,6 @@ def process_non_csv_file(
             file_id, new_parent_id=year_folder_id, remove_from_parents=True
         )
         log.info(f"📦 Moved original file to {year} subfolder: {filename}")
-        remove_summary_file_for_year(g, year)
         if stats is not None:
             stats.sets_skipped_non_csv += 1
     except Exception as e:
@@ -610,11 +585,10 @@ def _upload_csv_to_sheets(
     g: GoogleAPI,
     temp_path: str,
     year_folder_id: str,
-    year: str,
     filename: str,
     stats: CsvPipelineStats | None = None,
 ) -> str:
-    """Upload normalized CSV as a Google Sheet, apply formatting, invalidate summary.
+    """Upload normalized CSV as a Google Sheet, apply formatting.
 
     Stopped by the deadline after the upload, the sheet is rolled back
     before the stop goes on up: left behind, the redelivery would take the
@@ -628,7 +602,6 @@ def _upload_csv_to_sheets(
     logger.debug("Uploaded sheet ID: %s", sheet_id)
     try:
         g.sheets.formatter.apply_formatting_to_sheet(sheet_id)
-        remove_summary_file_for_year(g, year)
     except (RunOutOfTime, RunDeadlineReached):
         _roll_back_upload(g, sheet_id, filename, stats)
         raise
@@ -1041,9 +1014,7 @@ def _process_csv_at(
                 stats.duplicate_csv += 1
             return "duplicate"
 
-        sheet_id = _upload_csv_to_sheets(
-            g, temp_path, year_folder_id, year, filename, stats
-        )
+        sheet_id = _upload_csv_to_sheets(g, temp_path, year_folder_id, filename, stats)
 
         # Ingest before archive. The CSV leaves the drop zone only once the
         # API has the set: archived first, a rejected POST left the set in

@@ -469,25 +469,6 @@ def test_several_sets_in_one_sweep_are_each_imported(
     assert api.severities() == ["SUCCESS"]
 
 
-def test_an_import_invalidates_that_years_summary_sheet(
-    google: FakeGoogle, api: FakeApi, handler
-) -> None:
-    drive = google.drive
-    summary = drive.ensure_folder(drive.path() or "", "Summary")
-    drive.add_file(
-        summary, "2025 Summary", mime_type="application/vnd.google-apps.spreadsheet"
-    )
-    drive.add_file(
-        summary, "2024 Summary", mime_type="application/vnd.google-apps.spreadsheet"
-    )
-    drive.add_file(SOURCE_FOLDER, f"{SET_NAME}.csv", SET_CSV)
-
-    handler(_event())
-
-    assert drive.names_in(summary) == ["2024 Summary"]
-    assert api.severities() == ["SUCCESS"]
-
-
 def test_status_prefixes_are_stripped_unless_the_name_is_taken(
     google: FakeGoogle, api: FakeApi, handler
 ) -> None:

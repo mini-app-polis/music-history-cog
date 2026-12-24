@@ -51,16 +51,6 @@ watcher-cog ──POST /v1/deejay/runs {mode}──▶ api-kaianolevine-com
 Any other mode on the deejay queue (a library mode routed here by mistake)
 is unprocessable: it fails and dead-letters rather than running.
 
-### Local-only (never run by the worker)
-
-| Flow | Module | Role |
-|------|--------|------|
-| **update-dj-set-collection** | `update_deejay_set_collection.py` | Rebuilds the master collection spreadsheet and JSON snapshot. |
-| **generate-summaries** | `generate_summaries.py` | Builds or refreshes per-year summary sheets. |
-
-Both are validation utilities for the PostgreSQL cutover and will be
-retired once PostgreSQL is confirmed as the source of truth.
-
 ---
 
 ## Naming a set's file
@@ -119,8 +109,7 @@ trigger that arrives after its files were already handled finds nothing.
      `possible_duplicate_…`, not imported.
    - Otherwise:
      1. Download and normalise (BOM, `sep=` hint and blank lines dropped).
-     2. Upload as a Google Sheet in the year folder. That year's summary sheet
-        is deleted so it is rebuilt.
+     2. Upload as a Google Sheet in the year folder.
      3. **Ingest** to `POST /v1/ingest`, using the date and venue from the
         filename ([Naming a set's file](#naming-a-sets-file)).
      4. **Archive** the CSV into the year's `Archive` folder.
@@ -268,7 +257,7 @@ never make a quiet run send or change its severity. A message without a
 neither which run is chosen nor how messages are deduplicated.
 
 Reports are sent only where an API base URL resolves for the environment
-(see [CONFIGURATION.md](CONFIGURATION.md)). Local-only flows never send.
+(see [CONFIGURATION.md](CONFIGURATION.md)).
 
 ---
 
