@@ -65,11 +65,13 @@ def test_name_problem_says_what_is_wrong(name, problem) -> None:
 def test_nothing_recent_means_no_api_or_spotify_calls(monkeypatch) -> None:
     monkeypatch.setattr(repair, "api_base_url", lambda: "https://api.test")
     lists = FakeLists()
+    sp = MagicMock()
 
-    result = repair.repair_recent_sets(SimpleNamespace(), lists, sp=MagicMock())
+    result = repair.repair_recent_sets(SimpleNamespace(), lists, sp=sp)
 
     assert result == repair.RepairResult()
     assert (lists.api_reads, lists.service.listings) == (0, 0)
+    assert sp.mock_calls == []
 
 
 def test_skip_leaves_this_runs_sets_alone(monkeypatch) -> None:
