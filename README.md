@@ -16,7 +16,7 @@ music-catalog-cog.
 It reads CSV files from a Google Drive drop zone, normalizes and uploads them
 as Google Sheets into year folders, ingests each set to the API, archives the
 CSV and builds the set's Spotify playlist. It also sends the plays in the
-newest VirtualDJ `.m3u` to the API, and keeps two local-only tools for
+two newest VirtualDJ `.m3u` files to the API, and keeps two local-only tools for
 cross-checks during the PostgreSQL migration: the master collection
 spreadsheet with its JSON snapshot, and per-year summary sheets.
 
@@ -44,7 +44,7 @@ optional `request`.
 | Mode | Underlying flow | Script | Notes |
 |------|-----------------|--------|--------|
 | `process-new-files` | **process-new-csv-files** | `process_new_files.py` | New CSVs → Sheets → API ingest → archive; Spotify and TIDAL sync; then the repair pass over recent sets. |
-| `ingest-live-history` | **ingest-live-history** | `ingest_live_history.py` | Most recent VirtualDJ `.m3u` from Drive → `POST /v1/live-plays` (not every history file). |
+| `ingest-live-history` | **ingest-live-history** | `ingest_live_history.py` | The two newest VirtualDJ `.m3u` files from Drive → `POST /v1/live-plays` (not every history file). |
 
 ### Local-only (not served; PostgreSQL cutover helpers)
 
@@ -89,7 +89,7 @@ optional `request`.
 | **run_lists.py** | The lists a run works from: set sheets, API sets and playlists, each read once. |
 | **rematch.py** | The daily re-match: recent sets searched on Spotify again; playlists that gain tracks are refilled and republished to SwingStation. |
 | **swingstation_publish.py** | Publishes sets to SwingStation from their Spotify playlists, newest first, and backfills the history. |
-| **ingest_live_history.py** | Production live-play ingest from the latest `.m3u`. |
+| **ingest_live_history.py** | Production live-play ingest from the two newest `.m3u` files. |
 | **update_deejay_set_collection.py** | Local-only collection + JSON rebuild. |
 | **generate_summaries.py** | Local-only summary generation. |
 | **deduplicate_summary.py** | CLI / helper to deduplicate summary spreadsheets. |

@@ -46,16 +46,18 @@ def _event(message_id: str = "msg-1", *, receive_count: int = 1) -> dict:
     )
 
 
-def test_the_newest_history_file_is_sent_as_live_plays(
+def test_the_two_newest_history_files_are_sent_as_live_plays(
     google: FakeGoogle, api: FakeApi, handler
 ) -> None:
+    google.drive.add_file(VDJ_HISTORY_FOLDER, "2025-09-20.m3u", LAST_WEEK)
     google.drive.add_file(VDJ_HISTORY_FOLDER, "2025-09-27.m3u", LAST_WEEK)
     google.drive.add_file(VDJ_HISTORY_FOLDER, "2025-10-04.m3u", TONIGHT)
 
     result = handler(_event())
 
     assert result == {"batchItemFailures": []}
-    [body] = api.bodies("/v1/live-plays")
+    body, before = api.bodies("/v1/live-plays")
+    assert [p["played_at"] for p in before["plays"]] == ["2025-09-27T20:00:00-05:00"]
     assert [(p["artist"], p["title"]) for p in body["plays"]] == [
         ("Bruno Mars", "Leave The Door Open"),
         ("Miguel", "Adorn"),
@@ -71,7 +73,8 @@ def test_the_newest_history_file_is_sent_as_live_plays(
     [report] = api.reports()
     assert api.severities() == ["SUCCESS"]
     assert "ingest-live-history" in report["title"]
-    assert "2025-10-04.m3u" in report["description"]
+    assert "3 from 2025-10-04.m3u" in report["description"]
+    assert "1 from 2025-09-27.m3u" in report["description"]
 
 
 def test_no_history_files_is_an_idle_tick(
@@ -88,7 +91,7 @@ def test_the_same_message_twice_sends_identical_plays(
 ) -> None:
     """TEST-015 redelivery: one effect, by way of the API's deduplication.
 
-    This flow re-sends the newest file on every run, so the cog's half of
+    This flow re-sends the newest files on every run, so the cog's half of
     "one effect" is that a redelivery sends exactly the same plays —
     same timestamps, same order — for the API's upsert to collapse.
     """
@@ -101,19 +104,42 @@ def test_the_same_message_twice_sends_identical_plays(
     assert first == second
 
 
-def test_an_api_rejection_warns_and_is_not_redelivered(
-    google: FakeGoogle, api: FakeApi, handler
+@pytest.mark.parametrize("status", [503, 422])
+def test_plays_the_api_did_not_take_are_reported_and_redelivered(
+    google: FakeGoogle, api: FakeApi, handler, status: int
 ) -> None:
     google.drive.add_file(VDJ_HISTORY_FOLDER, "2025-10-04.m3u", TONIGHT)
-    api.fail("/v1/live-plays", 422)
+    api.fail("/v1/live-plays", status)
 
-    result = handler(_event())
+    result = handler(_event("msg-1"))
 
-    assert result == {"batchItemFailures": []}
-    assert api.severities() == ["WARN"]
+    assert result == {"batchItemFailures": [{"itemIdentifier": "msg-1"}]}
+    # The run's own report, then the worker's that it failed.
+    assert api.severities() == ["WARN", "ERROR"]
     description = api.reports()[0]["description"]
     assert "plays_failed" in description
-    assert "files_failed" in description
+    assert "2025-10-04.m3u (not sent — the run is tried again)" in description
+    assert "PlaysNotSent" in api.reports()[1]["description"]
+
+    again = handler(_event("msg-1", receive_count=2))
+
+    assert again == {"batchItemFailures": []}
+    refused, taken = api.bodies("/v1/live-plays")
+    assert refused == taken
+
+
+def test_one_file_not_sent_does_not_stop_the_other(
+    google: FakeGoogle, api: FakeApi, handler
+) -> None:
+    google.drive.add_file(VDJ_HISTORY_FOLDER, "2025-09-27.m3u", LAST_WEEK)
+    google.drive.add_file(VDJ_HISTORY_FOLDER, "2025-10-04.m3u", TONIGHT)
+    api.fail("/v1/live-plays", 503)  # the newest, which goes first
+
+    result = handler(_event("msg-1"))
+
+    assert result == {"batchItemFailures": [{"itemIdentifier": "msg-1"}]}
+    assert [len(b["plays"]) for b in api.bodies("/v1/live-plays")] == [3, 1]
+    assert "1 from 2025-09-27.m3u" in api.reports()[0]["description"]
 
 
 def test_a_history_file_with_no_plays_is_reported(
@@ -159,12 +185,17 @@ def test_only_m3u_files_are_considered(
 def test_an_unreadable_history_file_warns(
     google: FakeGoogle, api: FakeApi, handler
 ) -> None:
+    """Reported, not redelivered, and the file beside it is still sent."""
+    google.drive.add_file(VDJ_HISTORY_FOLDER, "2025-09-27.m3u", LAST_WEEK)
     google.drive.add_file(VDJ_HISTORY_FOLDER, "2025-10-04.m3u", TONIGHT)
     google.drive.fail("download_m3u_file_data", RuntimeError("500 backendError"))
 
     assert handler(_event()) == {"batchItemFailures": []}
-    assert api.bodies("/v1/live-plays") == []
+    [body] = api.bodies("/v1/live-plays")
+    assert [p["title"] for p in body["plays"]] == ["Song"]
     assert api.severities() == ["WARN"]
+    description = api.reports()[0]["description"]
+    assert "2025-10-04.m3u (cannot be read — check the .m3u)" in description
 
 
 # ── regressions: the deadline and the per-environment API URL ───────────
@@ -191,7 +222,7 @@ def test_a_download_refused_at_the_deadline_is_redelivered_not_warned(
     google: FakeGoogle, api: FakeApi, handler, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reported as an unreadable file, the message would be deleted and these
-    plays never sent once a newer file became the most recent."""
+    plays never sent once newer files took its place."""
     from music_history_cog import worker
 
     monkeypatch.setattr(worker, "DEADLINE_MARGIN_SECONDS", 0)

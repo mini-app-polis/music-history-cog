@@ -46,7 +46,7 @@ watcher-cog ──POST /v1/deejay/runs {mode}──▶ api-kaianolevine-com
 | Mode | Flow | Module | What it does |
 |------|------|--------|--------------|
 | `process-new-files` | **process-new-csv-files** | `process_new_files.py` | Sweeps the CSV drop zone: normalise, upload to Sheets, ingest to the API, archive, sync Spotify. |
-| `ingest-live-history` | **ingest-live-history** | `ingest_live_history.py` | Sends the plays in the **most recent** VirtualDJ `.m3u` to `POST /v1/live-plays`. Not the whole history. |
+| `ingest-live-history` | **ingest-live-history** | `ingest_live_history.py` | Sends the plays in the **two newest** VirtualDJ `.m3u` files to `POST /v1/live-plays`. Not the whole history. |
 
 Any other mode on the deejay queue (a library mode routed here by mistake)
 is unprocessable: it fails and dead-letters rather than running.
@@ -221,9 +221,15 @@ stored:
 
 ## ingest-live-history
 
-Reads the newest `.m3u` in the VirtualDJ history folder, timestamps each
-play in `TIMEZONE` (plays after midnight roll to the next day), and posts
-them. Each run re-sends that file's plays; the API deduplicates.
+Reads the two newest `.m3u` files in the VirtualDJ history folder, timestamps
+each play in `TIMEZONE` (plays after midnight roll to the next day), and posts
+them. Two, because VirtualDJ starts a new file when a set runs past midnight
+and the earlier one may still hold plays not sent. Each run re-sends those
+files' plays; the API deduplicates. One file failing does not stop the other.
+
+Plays that cannot be sent (the API or the network) fail the run after its
+report, so the queue delivers it again. A file that cannot be read or parsed is
+only reported: a retry would not help.
 
 ---
 
@@ -233,6 +239,7 @@ them. Each run re-sends that file's plays; the API deduplicates.
 |-------------|--------------|
 | One file (upload, ingest, move) | Contained. Counted, the file is renamed where that helps a retry, the sweep carries on, and the run reports WARN. The message is deleted. |
 | The run itself (e.g. the drop zone or the history folder cannot be listed) | The flow raises. The worker reports ERROR and returns the message in `batchItemFailures`, so SQS redelivers it. |
+| Plays the API did not take (live history) | The other file is still sent and the run reports WARN; then the flow raises, the worker reports ERROR and the message is redelivered. |
 | The deadline | 30 s before the function's timeout the run is stopped (`_deadline.RunOutOfTime`). One request timeout before that, the shared library stops retrying Google and Spotify calls (`run_deadline`); past it the sweep stops between files rather than count each refusal as a failure, and live history stops rather than report the refused file as unreadable. The repair pass and playlist snapshot, which come after the sets are done, do not fail the run: they stop starting jobs, leave the rest for the next run, and the WARN report says `stopped_at_deadline`. A sheet uploaded but not yet ingested is deleted (outside the deadline, so the delete is not refused), the worker reports ERROR, and the message is redelivered. |
 | An unrecognised message (bad JSON, version, type or mode) | Reported once, on its first receive, then returned until it reaches the dead-letter queue, where its own alarm fires. |
 
