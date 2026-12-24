@@ -1,3 +1,11 @@
+## [1.20.1](https://github.com/mini-app-polis/music-history-cog/compare/v1.20.0...v1.20.1) (2026-12-24)
+
+### Bug Fixes
+
+* **live-history:** retry a failed send, and send the two newest history files ([a85cf44](https://github.com/mini-app-polis/music-history-cog/commit/a85cf443a9a52343548be8aa4529cf0804898ffa))
+* **process-new-files:** refuse a set file whose name has no real date and venue ([3ac3d38](https://github.com/mini-app-polis/music-history-cog/commit/3ac3d38347c8cfbe72f1df619163f2bb2f6b77ee))
+* **rematch:** take every recent set in turn ([eb7adb3](https://github.com/mini-app-polis/music-history-cog/commit/eb7adb3d829cbe874bbd49f224dadf5b2b5ef3ef))
+
 # [1.20.0](https://github.com/mini-app-polis/music-history-cog/compare/v1.19.1...v1.20.0) (2026-12-23)
 
 ### Features
