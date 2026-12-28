@@ -70,6 +70,7 @@ from mini_app_polis.swingstation import (
     SocialSet,
     SwingStationAPI,
     SwingStationDailyLimit,
+    SwingStationError,
     SwingStationEvent,
 )
 
@@ -638,6 +639,16 @@ def _playlist(
     return existing.id
 
 
+def _refused(exc: Exception) -> bool:
+    """Whether SwingStation refused this set itself, so the next one may
+    still publish. A rate limit or a fault of its own would meet them all."""
+    return (
+        isinstance(exc, SwingStationError)
+        and 400 <= exc.status < 500
+        and exc.status not in (401, 403, 429)
+    )
+
+
 def publish_sets(
     g: GoogleAPI,
     lists: RunLists,
@@ -676,10 +687,10 @@ def publish_sets(
         if sheet.name in held and not held[sheet.name].swingstation_set_id
     ]
     cap = max(config.SWINGSTATION_MAX_PER_RUN, 0)
-    # A set whose venue cannot be placed, or that has no playlist, is
-    # skipped without taking a slot and the pass goes on: however many there
-    # are, they never hold up the sets after them. The cap and the run's
-    # deadline end a pass.
+    # A set whose venue cannot be placed, that has no playlist, or that
+    # SwingStation refuses does not take a slot and the pass goes on: however
+    # many there are, they never hold up the sets after them. The cap and the
+    # run's deadline end a pass.
     attempts = 0
     reached = 0
     looked_up: dict[str, Any] = {}
@@ -786,6 +797,8 @@ def publish_sets(
         except Exception as exc:
             log.error("swingstation: publishing %s failed: %s", sheet.name, exc)
             result.failed.append((sheet.name, f"{type(exc).__name__}: {exc}"))
+            if _refused(exc):
+                attempts -= 1
         reached += 1
 
     result.pending = len(owed) - reached
