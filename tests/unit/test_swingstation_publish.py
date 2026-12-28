@@ -616,29 +616,29 @@ def test_a_refused_upload_is_a_named_failure(world) -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "code", "published"),
-    [(409, "event_exists", 1), (429, "rate_limited", 0), (500, "unknown", 0)],
+    ("status", "code", "published_sheets"),
+    [(409, "event_exists", [1]), (429, "rate_limited", []), (500, "unknown", [])],
 )
 def test_only_a_set_swingstation_refuses_gives_its_slot_back(
-    world, monkeypatch, status, code, published
+    world, monkeypatch, status, code, published_sheets
 ) -> None:
     monkeypatch.setattr(sp_mod.config, "SWINGSTATION_MAX_PER_RUN", 1)
-    publish = world.ss.publish_social.side_effect
     returned = world.ss.publish_social.return_value
     calls: list[int] = []
 
-    def first_fails(*args, **kwargs):
+    def first_fails(*_args, **_kwargs):
         calls.append(1)
         if len(calls) == 1:
             raise SwingStationError(status, code, "", {})
-        return publish(*args, **kwargs) if callable(publish) else returned
+        return returned
 
     world.ss.publish_social.side_effect = first_fails
     result = sp_mod.publish_sets(
         SimpleNamespace(), world.lists, sp=world.sp, ss=world.ss, calendar=None
     )
     assert [name for name, _ in result.failed] == [world.sheets[0].name]
-    assert result.published == [s.name for s in world.sheets[1:2]][:published]
+    # published_sheets holds the indexes of the sheets expected to publish.
+    assert result.published == [world.sheets[i].name for i in published_sheets]
 
 
 def test_a_listing_failure_publishes_nothing(world) -> None:
