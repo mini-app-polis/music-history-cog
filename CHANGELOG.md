@@ -1,3 +1,11 @@
+## [1.20.4](https://github.com/mini-app-polis/music-history-cog/compare/v1.20.3...v1.20.4) (2026-12-28)
+
+### Bug Fixes
+
+* **deps:** bump miniapppolis-common-utils to 9.35.1 ([bc1a386](https://github.com/mini-app-polis/music-history-cog/commit/bc1a386d659aca4e08dc2fe3cfd55757d85cd96f))
+* **review:** address the review's findings on [#84](https://github.com/mini-app-polis/music-history-cog/issues/84) ([9ca66a3](https://github.com/mini-app-polis/music-history-cog/commit/9ca66a309d3ed17bd5505bdae6c58fc4236fe5f1))
+* **swingstation:** let the backfill continue past refused sets ([8c46e02](https://github.com/mini-app-polis/music-history-cog/commit/8c46e02427554fc9069bbae28e0af6f231ed7078))
+
 ## [1.20.3](https://github.com/mini-app-polis/music-history-cog/compare/v1.20.2...v1.20.3) (2026-12-24)
 
 ### Bug Fixes
